@@ -1,0 +1,74 @@
+name: CI (Checks & CPU-only Tests)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+# Note: GitHub-hosted runners do not provide a hardware Vulkan GPU.
+# This workflow validates documentation links, patch integrity against pinned
+# BamboUI, and hardcoded-path hygiene. Hardware GPU tests (`render_core`,
+# `correctness_audit`, `bamboviz_app`, `minimal_dawn_surface`) must be run
+# locally on a Vulkan-capable machine.
+
+jobs:
+  docs-and-hygiene:
+    name: Docs Links & Path Hygiene
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for hardcoded personal paths and file:// links
+        run: |
+          if git grep -n -E "/home/myungw00|/media/myungw00|256GB_SSD|file:///" -- ':!results/' ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Found hardcoded personal path or file:// link."
+            exit 1
+          fi
+          echo "OK: No hardcoded personal paths or file:// links found."
+
+      - name: Validate Markdown relative links
+        run: |
+          python3 - << 'PY'
+          import re, sys
+          from pathlib import Path
+          root = Path(".")
+          link_re = re.compile(r'\]\(([^)#\s]+)(?:#[^)\s]*)?\)')
+          broken = []
+          for md in sorted(root.rglob("*.md")):
+              if any(p in md.parts for p in ("build", "third_party", ".git")):
+                  continue
+              text = md.read_text(encoding="utf-8", errors="ignore")
+              text = re.sub(r'```.*?```', '', text, flags=re.S)
+              for m in link_re.finditer(text):
+                  target = m.group(1)
+                  if target.startswith(("http://", "https://", "mailto:")):
+                      continue
+                  resolved = (md.parent / target).resolve()
+                  if not resolved.exists():
+                      broken.append(f"{md}: {target}")
+          if broken:
+              print("BROKEN LINKS:")
+              for b in broken:
+                  print(" ", b)
+              sys.exit(1)
+          print("OK: All relative Markdown links resolve.")
+          PY
+
+  bamboui-patch-check:
+    name: BamboUI Patch Integrity
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone pinned BamboUI and check patches apply cleanly
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/Scrakk-Team/bamboui.git /tmp/bamboui_ci
+          git -C /tmp/bamboui_ci fetch --depth 1 origin 565f68d6b8b2f73ceb029fe24d9457e6ad1cd3b7
+          git -C /tmp/bamboui_ci checkout 565f68d6b8b2f73ceb029fe24d9457e6ad1cd3b7
+          for p in patches/bamboui/[0-9][0-9][0-9][0-9]-*.patch; do
+            echo "Checking $p"
+            git -C /tmp/bamboui_ci apply --check "$GITHUB_WORKSPACE/$p"
+            git -C /tmp/bamboui_ci apply "$GITHUB_WORKSPACE/$p"
+          done
+          echo "OK: All BamboUI patches apply cleanly on pinned commit."
