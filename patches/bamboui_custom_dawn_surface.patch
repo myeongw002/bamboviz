@@ -1,0 +1,345 @@
+diff --git a/include/bamboo/ui/custom_paint.hpp b/include/bamboo/ui/custom_paint.hpp
+index abf36b7..3055e1d 100644
+--- a/include/bamboo/ui/custom_paint.hpp
++++ b/include/bamboo/ui/custom_paint.hpp
+@@ -24,7 +24,7 @@
+ 
+ namespace bamboo {
+ 
+-enum class CustomPaintKind : uint8_t { ShaderSurface, Canvas2D, Scene3D, NativeSurface };
++enum class CustomPaintKind : uint8_t { ShaderSurface, Canvas2D, Scene3D, NativeSurface, ExternalDawn };
+ 
+ class CustomPaintSource {
+ public:
+diff --git a/src/core/app.cpp b/src/core/app.cpp
+index 40f8605..83ebd57 100644
+--- a/src/core/app.cpp
++++ b/src/core/app.cpp
+@@ -31,6 +31,7 @@
+ #include <bamboo/scene3d/SceneLibrary.hpp>
+ #include <bamboo/canvas/CanvasPreset.hpp>
+ #include <bamboo/devtools/devtools.hpp>
++#include <bamboo/gpu/ExternalDawnSurface.hpp>
+ #include <bamboo/ime/ImeConfig.hpp>
+ #include <bamboo/ime/ImeKeyMap.hpp>
+ #include <bamboo/ime/ImeService.hpp>
+@@ -6527,6 +6528,13 @@ int App::run(const WindowOptions& options, const Theme& theme,
+     if (state.m_resize_h_cursor) glfwDestroyCursor(state.m_resize_h_cursor);
+     if (state.m_resize_v_cursor) glfwDestroyCursor(state.m_resize_v_cursor);
+     if (state.m_crosshair_cursor) glfwDestroyCursor(state.m_crosshair_cursor);
++    // Notify external Dawn surfaces before destroying the shared Dawn device.
++    for (NodeId id = 0; id < state.frame.node_count(); ++id) {
++        const Node& node = state.frame.node(id);
++        if (node.custom_paint && node.custom_paint->kind() == CustomPaintKind::ExternalDawn) {
++            static_cast<const gpu::ExternalDawnSurface&>(*node.custom_paint).notify_shutdown();
++        }
++    }
+     // Dawn surface/device and the borrowed Cocoa layer must be torn down while
+     // the GLFW NSView still exists.
+     state.m_gpu.shutdown();
+diff --git a/src/gpu/dawn/context.cpp b/src/gpu/dawn/context.cpp
+index f06eef5..d66646a 100644
+--- a/src/gpu/dawn/context.cpp
++++ b/src/gpu/dawn/context.cpp
+@@ -247,6 +247,10 @@ bool Context::init_device(bool vsync_) {
+         dawn_features::append_supported_shared_features(adapter, device_features);
+         descriptor.requiredFeatures = device_features.data();
+         descriptor.requiredFeatureCount = device_features.size();
++        wgpu::Limits required_limits{};
++        if (dawn_features::build_high_buffer_limits(adapter, required_limits)) {
++            descriptor.requiredLimits = &required_limits;
++        }
+         WGPUDawnCacheDeviceDescriptor cache_desc{};
+         std::string cache_isolation_key;
+         if (setup_pipeline_cache(cache_desc, cache_isolation_key)) {
+diff --git a/src/gpu/dawn/shared_features.hpp b/src/gpu/dawn/shared_features.hpp
+index fde9d15..b9c0e2e 100644
+--- a/src/gpu/dawn/shared_features.hpp
++++ b/src/gpu/dawn/shared_features.hpp
+@@ -30,6 +30,7 @@ inline void append_supported_shared_features(const wgpu::Adapter& adapter,
+                                               std::vector<wgpu::FeatureName>& out) {
+     if (!adapter) return;
+     const wgpu::FeatureName candidates[] = {
++        wgpu::FeatureName::TimestampQuery,
+         wgpu::FeatureName::SharedTextureMemoryDmaBuf,
+         wgpu::FeatureName::SharedTextureMemoryEGLImage,
+         wgpu::FeatureName::SharedFenceSyncFD,
+@@ -45,4 +46,24 @@ inline void append_supported_shared_features(const wgpu::Adapter& adapter,
+     }
+ }
+ 
++// Raises buffer limits up to the adapter ceiling (capped reasonably) so large
++// GPU storage buffers such as 10M-point clouds work without wrapper rejections.
++inline bool build_high_buffer_limits(const wgpu::Adapter& adapter, wgpu::Limits& out) {
++    if (!adapter) return false;
++    wgpu::Limits supported{};
++    if (adapter.GetLimits(&supported) != wgpu::Status::Success) return false;
++    out = wgpu::Limits{};
++    constexpr uint64_t kDesiredStorageBinding = 512ull * 1024ull * 1024ull;
++    constexpr uint64_t kDesiredMaxBuffer = 1024ull * 1024ull * 1024ull;
++    out.maxStorageBufferBindingSize =
++        supported.maxStorageBufferBindingSize < kDesiredStorageBinding
++            ? supported.maxStorageBufferBindingSize
++            : kDesiredStorageBinding;
++    out.maxBufferSize =
++        supported.maxBufferSize < kDesiredMaxBuffer
++            ? supported.maxBufferSize
++            : kDesiredMaxBuffer;
++    return true;
++}
++
+ } // namespace bamboo::gpu::dawn_features
+diff --git a/src/gpu/device.cpp b/src/gpu/device.cpp
+index 1a53c5c..8d196bd 100644
+--- a/src/gpu/device.cpp
++++ b/src/gpu/device.cpp
+@@ -46,6 +46,10 @@ bool request_device(wgpu::Instance& instance, wgpu::Adapter& adapter, wgpu::Devi
+     dawn_features::append_supported_shared_features(adapter, device_features);
+     descriptor.requiredFeatures = device_features.data();
+     descriptor.requiredFeatureCount = device_features.size();
++    wgpu::Limits required_limits{};
++    if (dawn_features::build_high_buffer_limits(adapter, required_limits)) {
++        descriptor.requiredLimits = &required_limits;
++    }
+     descriptor.SetUncapturedErrorCallback(
+         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message) {
+             BAMBOO_ERROR("gpu: device error (%d): %s", int(type),
+diff --git a/src/render/gpu_surfaces.cpp b/src/render/gpu_surfaces.cpp
+index 00135df..cef0b4a 100644
+--- a/src/render/gpu_surfaces.cpp
++++ b/src/render/gpu_surfaces.cpp
+@@ -29,6 +29,7 @@
+ #include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
+ #include <bamboo/components/scene3d/Scene3DApi.hpp>
+ #include <bamboo/native/NativeSurface.hpp>
++#include <bamboo/gpu/ExternalDawnSurface.hpp>
+ #include <bamboo/gpu/CommandEncoder.hpp>
+ #include <bamboo/gpu/SharedTexture.hpp>
+ #include <bamboo/scene3d/SceneRenderer.hpp>
+@@ -752,6 +753,79 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
+             return;
+         }
+         if (entry.raw_view == nullptr) return;
++    } else if (source->kind() == CustomPaintKind::ExternalDawn) {
++        const auto& ext = static_cast<const bamboo::gpu::ExternalDawnSurface&>(*source);
++        const uint32_t max_dim = m_gpu->limits().max_offscreen_dimension;
++        target_w = std::clamp(uint32_t(std::lround(box.w * scale)), 1u, max_dim);
++        target_h = std::clamp(uint32_t(std::lround(box.h * scale)), 1u, max_dim);
++        const bool with_depth = ext.with_depth();
++        key = "ext:" + std::to_string(op.node_id) + ":" +
++              std::to_string(reinterpret_cast<uintptr_t>(source));
++        auto& entry = m_custom_targets[key];
++        entry.last_used_frame = m_surface_frame;
++        entry_ptr = &entry;
++        bool resized = false;
++        if (!entry.native_target.valid() || entry.native_target.has_depth() != with_depth) {
++            entry.native_target = m_gpu->create_offscreen_target(
++                target_w, target_h, bamboo::gpu::TextureFormat::RGBA8Unorm, with_depth);
++            resized = true;
++        } else if (entry.native_target.width() != target_w ||
++                   entry.native_target.height() != target_h) {
++            if (!m_gpu->resize_offscreen_target(entry.native_target, target_w, target_h)) {
++                entry.native_target = bamboo::gpu::OffscreenTarget{};
++            }
++            resized = true;
++        }
++        if (!entry.native_target.valid()) {
++            entry.failed = true;
++            return;
++        }
++        if (resized || !entry.native_raw_view ||
++            entry.width != target_w || entry.height != target_h) {
++            entry.native_raw_view = gpubridge::view(entry.native_target.color_view());
++            entry.raw_texture = gpubridge::texture(entry.native_target.color_texture());
++            entry.raw_view = entry.native_raw_view;
++            entry.width = target_w;
++            entry.height = target_h;
++            entry.native_texture_format = 0;
++            entry.native_shared.reset();
++            entry.composite_bg = wgpu::BindGroup();
++            entry.composite_bg_generation = 0;
++            entry.external_has_rendered = false;
++        }
++        const uint64_t sig = ext.content_signature(op.custom_time);
++        if (!entry.external_has_rendered || entry.external_sig != sig || ext.animated()) {
++            bamboo::gpu::ExternalDawnContext ctx{};
++            ctx.instance = gpubridge::instance(*m_gpu).Get();
++            ctx.device = gpubridge::device(*m_gpu).Get();
++            ctx.queue = gpubridge::queue(*m_gpu).Get();
++            ctx.command_encoder = encoder.Get();
++            ctx.color_view = entry.native_raw_view.Get();
++            ctx.depth_view = with_depth ? gpubridge::view(entry.native_target.depth_view()).Get() : nullptr;
++            ctx.width = target_w;
++            ctx.height = target_h;
++            ctx.device_generation = m_gpu->info().device_generation;
++            ctx.now_seconds = op.custom_time;
++            ctx.has_timestamp_query =
++                bool(gpubridge::device(*m_gpu).HasFeature(wgpu::FeatureName::TimestampQuery));
++            ctx.depth_enabled = with_depth;
++            ctx.adapter_name = m_gpu->info().adapter_name;
++            ctx.backend = m_gpu->info().backend;
++            std::string ext_error;
++            if (ext.record(ctx, &ext_error)) {
++                entry.external_sig = sig;
++                entry.external_has_rendered = true;
++                entry.failed = false;
++                entry.logged_error = false;
++            } else {
++                entry.failed = true;
++                if (!entry.logged_error) {
++                    entry.logged_error = true;
++                    BAMBOO_ERROR("external_dawn: %s", ext_error.c_str());
++                }
++            }
++        }
++        if (entry.raw_view == nullptr) return;
+     } else {
+         return;
+     }
+@@ -795,6 +869,10 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
+                op.custom_source->kind() == CustomPaintKind::NativeSurface) {
+         if (static_cast<const native::NativeSurface&>(*op.custom_source).premultiplied())
+             inst.xform[1] = 1.0f;
++    } else if (op.custom_source &&
++               op.custom_source->kind() == CustomPaintKind::ExternalDawn) {
++        if (static_cast<const bamboo::gpu::ExternalDawnSurface&>(*op.custom_source).premultiplied())
++            inst.xform[1] = 1.0f;
+     }
+     if (op.custom_has_xform) {
+         if (project_surface_quad(inst.quad0, inst.quad1, inst.quadw, box, op.custom_xform)) {
+diff --git a/src/render/renderer.hpp b/src/render/renderer.hpp
+index e527e44..728a18f 100644
+--- a/src/render/renderer.hpp
++++ b/src/render/renderer.hpp
+@@ -539,6 +539,8 @@ private:
+         uint64_t native_serial = 0;
+         uint64_t native_shared_serial = 0;
+         uint32_t native_texture_format = 0;
++        uint64_t external_sig = 0;
++        bool external_has_rendered = false;
+     };
+     std::unordered_map<std::string, CustomSurfaceTarget> m_custom_targets;
+     // Shared textures accessed by NativeSurface during this frame; end_access()
+diff --git a/include/bamboo/gpu/ExternalDawnSurface.hpp b/include/bamboo/gpu/ExternalDawnSurface.hpp
+new file mode 100644
+index 0000000..c773df4
+--- /dev/null
++++ b/include/bamboo/gpu/ExternalDawnSurface.hpp
+@@ -0,0 +1,117 @@
++// Copyright 2026 BamboUI Contributors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++//
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++// bamboviz patch: public hook allowing an external C++20 Dawn renderer to
++// share BamboUI's active WGPUDevice/WGPUQueue/WGPUCommandEncoder and render
++// directly into a depth-enabled offscreen target (RGBA8Unorm + Depth32Float)
++// composited into the retained UI tree with zero CPU copy.
++
++#include <bamboo/ui/custom_paint.hpp>
++
++#include <atomic>
++#include <cstdint>
++#include <functional>
++#include <string>
++
++namespace bamboo::gpu {
++
++struct ExternalDawnContext {
++    void* instance = nullptr;         // WGPUInstance
++    void* device = nullptr;           // WGPUDevice (non-owning)
++    void* queue = nullptr;            // WGPUQueue (non-owning)
++    void* command_encoder = nullptr;  // WGPUCommandEncoder (non-owning, no pass open)
++    void* color_view = nullptr;       // WGPUTextureView (RGBA8Unorm, non-owning)
++    void* depth_view = nullptr;       // WGPUTextureView (Depth32Float, non-owning)
++    uint32_t width = 0;
++    uint32_t height = 0;
++    uint64_t device_generation = 0;
++    double now_seconds = 0.0;
++    bool has_timestamp_query = false;
++    bool depth_enabled = true;
++    std::string adapter_name{};
++    std::string backend{};
++};
++
++class ExternalDawnSurface final : public CustomPaintSource {
++public:
++    using RecordFn = std::function<bool(const ExternalDawnContext&, std::string* error)>;
++    using ShutdownFn = std::function<void()>;
++
++    ExternalDawnSurface() = default;
++    ~ExternalDawnSurface() override = default;
++
++    void set_record_callback(RecordFn fn) { m_record = std::move(fn); }
++    void set_shutdown_callback(ShutdownFn fn) { m_shutdown = std::move(fn); }
++    void set_animated(bool value) { m_animated.store(value, std::memory_order_relaxed); }
++    void set_paint_hz(float hz) { m_paint_hz.store(hz, std::memory_order_relaxed); }
++    void set_with_depth(bool value) { m_with_depth.store(value, std::memory_order_relaxed); }
++    void set_premultiplied(bool value) { m_premultiplied.store(value, std::memory_order_relaxed); }
++
++    void invalidate() const { m_generation.fetch_add(1, std::memory_order_relaxed); }
++    [[nodiscard]] bool with_depth() const { return m_with_depth.load(std::memory_order_relaxed); }
++    [[nodiscard]] bool premultiplied() const { return m_premultiplied.load(std::memory_order_relaxed); }
++
++    [[nodiscard]] CustomPaintKind kind() const override { return CustomPaintKind::ExternalDawn; }
++
++    [[nodiscard]] uint64_t content_signature(double now_seconds) const override {
++        uint64_t sig = m_generation.load(std::memory_order_relaxed);
++        if (m_animated.load(std::memory_order_relaxed)) {
++            const float hz = m_paint_hz.load(std::memory_order_relaxed);
++            const double rate = hz > 0.0f ? double(hz) : 1000.0;
++            const uint64_t tick = static_cast<uint64_t>(now_seconds * rate);
++            sig ^= (tick + 0x9e3779b97f4a7c15ull + (sig << 6) + (sig >> 2));
++        }
++        return sig;
++    }
++
++    [[nodiscard]] float paint_hz() const override { return m_paint_hz.load(std::memory_order_relaxed); }
++    [[nodiscard]] bool animated() const override { return m_animated.load(std::memory_order_relaxed); }
++    [[nodiscard]] bool failed() const override { return m_failed.load(std::memory_order_relaxed); }
++    [[nodiscard]] const std::string& error() const override { return m_error; }
++
++    bool record(const ExternalDawnContext& ctx, std::string* error) const {
++        if (!m_record) return true;
++        std::string local_err;
++        const bool ok = m_record(ctx, &local_err);
++        if (!ok) {
++            m_error = local_err;
++            m_failed.store(true, std::memory_order_relaxed);
++            if (error) *error = std::move(local_err);
++        } else {
++            m_error.clear();
++            m_failed.store(false, std::memory_order_relaxed);
++        }
++        return ok;
++    }
++
++    void notify_shutdown() const {
++        if (m_shutdown) m_shutdown();
++    }
++
++private:
++    RecordFn m_record{};
++    ShutdownFn m_shutdown{};
++    mutable std::atomic<uint64_t> m_generation{1};
++    std::atomic<bool> m_animated{false};
++    std::atomic<float> m_paint_hz{0.0f};
++    std::atomic<bool> m_with_depth{true};
++    std::atomic<bool> m_premultiplied{false};
++    mutable std::atomic<bool> m_failed{false};
++    mutable std::string m_error{};
++};
++
++} // namespace bamboo::gpu

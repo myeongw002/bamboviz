@@ -1,0 +1,12 @@
+{
+  "adapter_name": "NVIDIA GeForce RTX 5070",
+  "backend": "Vulkan",
+  "adapter_type": "DiscreteGPU",
+  "is_hardware_gpu": true,
+  "has_timestamp_query": true,
+  "max_storage_buffer_binding_size": 536870912,
+  "max_buffer_size": 1073741824,
+  "warmup_s": 5,
+  "duration_s": 30,
+  "repeats": 3
+}

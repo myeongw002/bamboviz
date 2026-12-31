@@ -1,0 +1,4 @@
+mode,point_count,layout,distribution,resolution,point_mode,point_size_px,samples,duration_s,avg_fps,avg_frame_ms,median_frame_ms,p95_frame_ms,p99_frame_ms,max_frame_ms,avg_encode_ms,avg_upload_ms,cpu_percent,ram_rss_mb,ram_pss_mb,gpu_util_percent,vram_used_mb,bytes_uploaded_per_frame,buffer_allocations,startup_to_first_frame_ms
+BamboUI_Integrated,1000000,XYZI,LiDARRadial,1280x720,PointList,3,3591,30.0009,119.696,8.35447,8.32975,8.48906,8.54512,56.7414,0.0116714,0,17.6328,154.086,92.0137,16,4039,0,1,181.677
+BamboUI_Integrated,1000000,XYZI,LiDARRadial,1280x720,PointList,3,3600,30.0006,119.998,8.3335,8.33176,8.43188,8.48579,9.15713,0.0130388,0,15.4664,153.555,91.5527,12,3761,0,1,252.129
+BamboUI_Integrated,1000000,XYZI,LiDARRadial,1280x720,PointList,3,3600,30.0007,119.997,8.33352,8.33199,8.43453,8.49402,8.5933,0.0135601,0,15.7663,153.363,91.4033,13,3776,0,1,236.396
