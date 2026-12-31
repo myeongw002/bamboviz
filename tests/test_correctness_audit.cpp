@@ -420,6 +420,109 @@ int main(int argc, char** argv) {
     check(near(p_cpu.x(), 0.0f, 1e-4f) && bb > 500, "CPU vs GPU shader transform alignment (<1e-4)");
     check(gpu.validation_error_count() == 0, "Zero WebGPU validation errors during fault injection");
 
+    std::printf("\n=== Part 4: Message Accounting Conservation ===\n");
+    {
+        bamboviz::ros2::Ros2Bridge acct_bridge;
+        check(acct_bridge.init("bamboviz_acct_test"), "Accounting Ros2Bridge init");
+        acct_bridge.set_fixed_frame("map");
+        acct_bridge.set_transform_policy(bamboviz::ros2::TransformPolicy::ExactTimestamp, 10);
+        check(acct_bridge.subscribe_pointcloud("/acct_pc2", bamboviz::ros2::QosPreset::ReliableVolatile, 64),
+              "Accounting subscribe /acct_pc2");
+
+        auto acct_pub_node = std::make_shared<rclcpp::Node>("bamboviz_acct_pub");
+        auto acct_pub = acct_pub_node->create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/acct_pc2", rclcpp::QoS(64).reliable().durability_volatile());
+        auto acct_tf_br = std::make_shared<tf2_ros::TransformBroadcaster>(acct_pub_node);
+
+        // Wait for DDS match
+        const auto wait_t0 = std::chrono::steady_clock::now();
+        while (acct_pub->get_subscription_count() == 0 &&
+               std::chrono::duration<double>(std::chrono::steady_clock::now() - wait_t0).count() < 2.0) {
+            rclcpp::spin_some(acct_pub_node);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        uint64_t gpu_skipped = 0, gpu_alloc_fail = 0, unique_submitted = 0;
+        uint64_t last_seq_a = 0, last_gen_a = 0;
+        auto drain_once = [&](bool force_busy) {
+            auto s = acct_bridge.take_latest_snapshot(last_seq_a);
+            if (!s) return;
+            last_seq_a = s->sequence_id;
+            bamboviz::ActiveCloudState cst{};
+            cst.sequence_id = s->sequence_id;
+            cst.subscription_epoch = s->subscription_epoch;
+            cst.msg_stamp_ns = s->msg_stamp_ns;
+            cst.source_topic = s->source_topic;
+            cst.source_frame = s->frame_id;
+            cst.fixed_frame = s->fixed_frame;
+            cst.tf_matrix = s->tf_matrix;
+            cst.layout = s->layout;
+            cst.valid = true;
+            if (force_busy) renderer.set_force_next_upload_busy(true);
+            bool up_ok = false, af = false;
+            const bool committed = renderer.commit_point_cloud(
+                s->gpu_bytes, cst, bamboviz::BufferStrategy::SyncStagingDoubleBuffer, &up_ok, &af);
+            if (committed && up_ok) {
+                const uint64_t gen = renderer.active_cloud_state().upload_generation;
+                if (gen > 0 && gen != last_gen_a) {
+                    last_gen_a = gen;
+                    ++unique_submitted;
+                }
+            } else if (af) {
+                ++gpu_alloc_fail;
+            } else {
+                ++gpu_skipped;
+            }
+        };
+
+        const auto base_t = acct_pub_node->now();
+        const auto acct_bytes = make_cluster_bytes(0.0f, 0.0f, 0.0f, 0x0000FF00u, 16);
+        for (int i = 0; i < 60; ++i) {
+            const rclcpp::Time st = base_t + rclcpp::Duration::from_seconds(0.05 * double(i + 1));
+            if (i % 10 == 5) {
+                // Deliberate invalid layout (truncated data)
+                sensor_msgs::msg::PointCloud2 bad;
+                bad.header.stamp = st; bad.header.frame_id = "acct_sensor";
+                bad.height = 1; bad.width = 16; bad.point_step = 16; bad.row_step = 256;
+                acct_pub->publish(bad);
+            } else if (i % 10 == 7) {
+                // Deliberate missing TF frame
+                auto m = make_msg(acct_bytes, 16, "missing_acct_frame", st);
+                acct_pub->publish(m);
+            } else {
+                geometry_msgs::msg::TransformStamped ts;
+                ts.header.stamp = st; ts.header.frame_id = "map"; ts.child_frame_id = "acct_sensor";
+                ts.transform.rotation.w = 1.0;
+                acct_tf_br->sendTransform(ts);
+                auto m = make_msg(acct_bytes, 16, "acct_sensor", st);
+                acct_pub->publish(m);
+            }
+            rclcpp::spin_some(acct_pub_node);
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            if (i % 3 == 0) drain_once(i == 9); // inject 1 busy skip
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        drain_once(false);
+
+        const auto as = acct_bridge.stats();
+        const uint64_t rhs = as.replaced_count + as.invalid_count + as.tf_rejected_count +
+                             as.epoch_discarded_count + as.snap_replaced_count +
+                             gpu_skipped + gpu_alloc_fail + unique_submitted;
+        // Any remaining message still unread in raw slot or latest_snap counts as final_inflight (<= 2)
+        const int64_t diff = int64_t(as.received_count) - int64_t(rhs);
+        check(as.received_count >= 50 && diff >= 0 && diff <= 2 && as.invalid_count >= 5 && as.tf_rejected_count >= 5,
+              "Accounting conservation holds exactly",
+              "rx=" + std::to_string(as.received_count) + " rhs=" + std::to_string(rhs) +
+                  " inflight=" + std::to_string(diff) +
+                  " inv=" + std::to_string(as.invalid_count) +
+                  " tf_rej=" + std::to_string(as.tf_rejected_count) +
+                  " raw_repl=" + std::to_string(as.replaced_count) +
+                  " snap_repl=" + std::to_string(as.snap_replaced_count) +
+                  " gpu_skip=" + std::to_string(gpu_skipped) +
+                  " uniq_sub=" + std::to_string(unique_submitted));
+        acct_bridge.shutdown();
+    }
+
     renderer.shutdown();
     gpu.shutdown();
     if (rclcpp::ok()) rclcpp::shutdown();

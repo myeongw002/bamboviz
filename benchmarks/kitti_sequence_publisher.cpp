@@ -110,7 +110,10 @@ void set_xyzi_fields(sensor_msgs::msg::PointCloud2& msg, const std::string& fram
 int main(int argc, char** argv) {
     rclcpp::init(argc, argv);
 
-    std::string kitti_root = "/media/myungw00/256GB_SSD/kitti";
+    std::string kitti_root{};
+    if (const char* env = std::getenv("KITTI_ROOT")) {
+        kitti_root = env;
+    }
     std::string seq_id = "07";
     std::string topic = "/kitti/points_raw";
     std::string frame_id = "velodyne";
@@ -137,6 +140,13 @@ int main(int argc, char** argv) {
         else if (arg == "--loop") loop = true;
         else if (arg == "--best-effort") reliable = false;
         else if (arg == "--publish-pose") publish_pose = true;
+    }
+
+    if (kitti_root.empty()) {
+        std::fprintf(stderr,
+                     "[kitti_pub] Missing dataset path. Pass --kitti-root <dir> or set KITTI_ROOT.\n");
+        if (rclcpp::ok()) rclcpp::shutdown();
+        return 1;
     }
 
     const fs::path velo_dir = fs::path(kitti_root) / "data_odometry_velodyne/sequences" / seq_id / "velodyne";
@@ -265,40 +275,45 @@ int main(int argc, char** argv) {
         prev_seq_t = frame.time_s;
         have_prev_t = true;
 
-        const auto ros_now = node->now();
-        geometry_msgs::msg::TransformStamped ts;
-        ts.header.stamp = ros_now;
-        ts.header.frame_id = fixed_frame;
-        ts.child_frame_id = frame_id;
-        ts.transform.translation.x = frame.T_map_velo(0, 3);
-        ts.transform.translation.y = frame.T_map_velo(1, 3);
-        ts.transform.translation.z = frame.T_map_velo(2, 3);
-        const Eigen::Quaterniond q(frame.T_map_velo.block<3, 3>(0, 0));
-        ts.transform.rotation.x = q.x();
-        ts.transform.rotation.y = q.y();
-        ts.transform.rotation.z = q.z();
-        ts.transform.rotation.w = q.w();
-        tf_br->sendTransform(ts);
+        if (!rclcpp::ok()) break;
+        try {
+            const auto ros_now = node->now();
+            geometry_msgs::msg::TransformStamped ts;
+            ts.header.stamp = ros_now;
+            ts.header.frame_id = fixed_frame;
+            ts.child_frame_id = frame_id;
+            ts.transform.translation.x = frame.T_map_velo(0, 3);
+            ts.transform.translation.y = frame.T_map_velo(1, 3);
+            ts.transform.translation.z = frame.T_map_velo(2, 3);
+            const Eigen::Quaterniond q(frame.T_map_velo.block<3, 3>(0, 0));
+            ts.transform.rotation.x = q.x();
+            ts.transform.rotation.y = q.y();
+            ts.transform.rotation.z = q.z();
+            ts.transform.rotation.w = q.w();
+            tf_br->sendTransform(ts);
 
-        if (pose_pub) {
-            geometry_msgs::msg::PoseStamped ps;
-            ps.header.stamp = ros_now;
-            ps.header.frame_id = fixed_frame;
-            ps.pose.position.x = ts.transform.translation.x;
-            ps.pose.position.y = ts.transform.translation.y;
-            ps.pose.position.z = ts.transform.translation.z;
-            ps.pose.orientation = ts.transform.rotation;
-            pose_pub->publish(ps);
+            if (pose_pub) {
+                geometry_msgs::msg::PoseStamped ps;
+                ps.header.stamp = ros_now;
+                ps.header.frame_id = fixed_frame;
+                ps.pose.position.x = ts.transform.translation.x;
+                ps.pose.position.y = ts.transform.translation.y;
+                ps.pose.position.z = ts.transform.translation.z;
+                ps.pose.orientation = ts.transform.rotation;
+                pose_pub->publish(ps);
+            }
+
+            msg.header.stamp = ros_now;
+            msg.width = frame.point_count;
+            msg.row_step = frame.point_count * 16u;
+            msg.data = std::move(frame.bytes);
+            pub->publish(msg);
+            ++pub_count;
+
+            if (rclcpp::ok()) rclcpp::spin_some(node);
+        } catch (const rclcpp::exceptions::RCLError&) {
+            break;
         }
-
-        msg.header.stamp = ros_now;
-        msg.width = frame.point_count;
-        msg.row_step = frame.point_count * 16u;
-        msg.data = std::move(frame.bytes);
-        pub->publish(msg);
-        ++pub_count;
-
-        rclcpp::spin_some(node);
     }
 
     stop_io.store(true, std::memory_order_release);
@@ -311,6 +326,6 @@ int main(int argc, char** argv) {
                 double(pub_count) / total_s,
                 pub_count > 0 ? total_io_ms.load() / double(pub_count) : 0.0);
     std::fflush(stdout);
-    rclcpp::shutdown();
+    if (rclcpp::ok()) rclcpp::shutdown();
     return 0;
 }

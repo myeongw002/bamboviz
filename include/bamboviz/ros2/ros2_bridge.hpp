@@ -14,6 +14,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -158,6 +159,10 @@ public:
     void set_transform_policy(TransformPolicy policy, uint32_t bounded_wait_ms = 10);
     [[nodiscard]] TransformPolicy transform_policy() const;
 
+    // Optional wake-up callback fired on the Worker Thread (outside internal mutexes)
+    // whenever a new valid snapshot is published or TF stale state changes.
+    void set_on_snapshot_callback(std::function<void()> cb);
+
     // Optional ablation toggles for Phase 3.5-C measurements (all true by default).
     void set_enable_parsing(bool v) { enable_parsing_.store(v, std::memory_order_release); }
     void set_enable_tf_lookup(bool v) { enable_tf_lookup_.store(v, std::memory_order_release); }
@@ -237,6 +242,7 @@ private:
     std::chrono::steady_clock::time_point last_valid_tf_tp_{};
     bool has_valid_tf_ = false;
     ParsePath last_path_ = ParsePath::None;
+    std::function<void()> on_snapshot_cb_{};
 
     // Counters
     std::atomic<uint64_t> received_count_{0};

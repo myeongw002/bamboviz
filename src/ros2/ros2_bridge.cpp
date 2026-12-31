@@ -353,6 +353,11 @@ TransformPolicy Ros2Bridge::transform_policy() const {
     return static_cast<TransformPolicy>(tf_policy_.load(std::memory_order_acquire));
 }
 
+void Ros2Bridge::set_on_snapshot_callback(std::function<void()> cb) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    on_snapshot_cb_ = std::move(cb);
+}
+
 void Ros2Bridge::on_pointcloud_msg(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg,
                                    uint64_t cb_epoch, std::string cb_topic) {
     const auto now = std::chrono::steady_clock::now();
@@ -552,8 +557,11 @@ void Ros2Bridge::worker_loop() {
             continue;
         }
 
+        bool stale_changed = false;
+        std::function<void()> wake_cb;
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
+            const bool prev_stale = tf_stale_;
             tf_status_ = snap->tf_status;
             last_tf_reason_ = snap->tf_reason;
             last_path_ = snap->path;
@@ -564,15 +572,19 @@ void Ros2Bridge::worker_loop() {
             } else {
                 tf_stale_ = has_valid_tf_;
             }
+            stale_changed = (prev_stale != tf_stale_);
+            wake_cb = on_snapshot_cb_;
         }
 
         // CRITICAL CORRECTNESS RULE: NEVER publish an invalid-TF snapshot to the render queue!
         // Previous valid snapshot stays intact and UI shows tf_status / stale indicator.
         if (!snap->tf_ok) {
+            if (stale_changed && wake_cb) wake_cb();
             continue;
         }
 
         processed_count_.fetch_add(1, std::memory_order_relaxed);
+        bool published = false;
         {
             std::lock_guard<std::mutex> lock(snap_mutex_);
             if (slot.epoch != subscription_epoch_.load(std::memory_order_acquire)) {
@@ -583,6 +595,10 @@ void Ros2Bridge::worker_loop() {
                 snap_replaced_count_.fetch_add(1, std::memory_order_relaxed);
             }
             latest_snap_ = std::move(snap);
+            published = true;
+        }
+        if (published && wake_cb) {
+            wake_cb();
         }
     }
 }
