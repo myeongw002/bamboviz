@@ -20,7 +20,9 @@
 - [x] **Modular BamboUI Patches & Standalone Example**: `patches/bamboui/0001..0004*.patch` (self-contained, idempotent) + `examples/minimal_dawn_surface/` (zero ROS 2).
 - [x] **Reproducible Bootstrap & Fresh Clone Test**: `scripts/bootstrap.sh` & `scripts/build.sh` verified in `/tmp/bamboviz_fresh_clone` (`results/phase_3_6/fresh_clone_verification.log`) — ROS 2 OFF (`render_core` + both smoke tests), ROS 2 ON (`4/4` ctest), and idempotency re-run all PASS.
 - [x] **Visual Assets & Demo**: Clean screenshots in `assets/screenshots/` (fixed `--color-mode` synthetic override & `Buffer` label wrap) and synthetic `assets/demo/bamboviz-demo.webp` (`2.2 MiB`).
-- [x] **Docs, Notices, CI & Outreach**: `README.md`, `README.ko.md`, `docs/` public guides, `docs/bamboui/`, `docs/development/research/01..23`, `docs/development/outreach/` drafts, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/` templates & CPU-only CI workflow.
+- [x] **60 s Event-Driven 4-Scenario Soak**: `idle` (`0.73%`, `+0.000 MiB/min`), `static_1m` (`0.71%`, `+0.000 MiB/min`), `dynamic_1m_10hz` (`6.7%`, `+0.000 MiB/min` pre-interaction / `+3.1 MiB` one-time burst at `t=45–50s`, `rx=550 == sr(1)+us(549)`), `kitti_seq07` (`3.24%`, `+0.600 MiB/min`, `rx=578 == tr(2)+us(576)`). **30-min (1800 s) soak remains Unverified.**
+- [x] **CI Workflow Template**: `.github/workflows/ci.yml` moved to `docs/development/ci.yml.template` because the local PAT lacks GitHub `workflow` scope; copy back to `.github/workflows/ci.yml` with a `workflow`-scoped token to enable Actions.
+- [x] **Docs, Notices, Templates & Outreach**: `README.md`, `README.ko.md`, `docs/` public guides, `docs/bamboui/`, `docs/development/research/01..23`, `docs/development/outreach/` drafts, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`.
 
 ## Completed Tasks
 - [x] **Phase 0–2**: 환경 검사, BamboUI `565f68d6` 분석, Option C (`ExternalDawnSurface`) 최소 패치, Rendering PoC, Phase 2 PointCloud 벤치마크 (`results/` 원본 보존, `docs/01`–`07`)

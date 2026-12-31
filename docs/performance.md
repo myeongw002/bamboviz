@@ -62,7 +62,17 @@ Raw data: [`results/phase_3_5/kitti/kitti_sequences.csv`](../results/phase_3_5/k
 - **ASan + UBSan** ([`results/phase_3_5/stability/asan.log`](../results/phase_3_5/stability/asan.log)): `test_pointcloud2_parser` 20/20 PASS (`detect_leaks=1`), `test_ros2_integration` 11/11 PASS (`detect_leaks=0`, FastDDS pool excluded), **0 own-code errors**.
 - **TSan** ([`results/phase_3_5/stability/tsan.log`](../results/phase_3_5/stability/tsan.log)): `test_ros2_integration` 11/11 PASS, **0 data-race warnings**.
 - **180 s Soak (Fixed-rate baseline, Phase 3.5):** `dynamic_1m_10hz` (`181 s`): `+0.058 MiB/min` RSS, `+0.117 MiB/min` PSS, `threads=26`, `fds=191`. `kitti_seq07` (`180 s`): `+0.218 MiB/min` lap 1, `+0.000 MiB/min` post-resize.
-- **30-min (1800 s) Soak (Event-driven, Phase 3.6):** *Updated after completion in this run — see section below.*
+- **60 s Event-Driven Soak (all 4 scenarios, Phase 3.6, [`results/phase_3_6/stability/`](../results/phase_3_6/stability/)):**
+
+| Scenario | Actual Duration | Steady Window | RSS Start → End (MiB) | RSS Slope | PSS (MiB) | Avg CPU | Threads | FDs | Exact Accounting |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---|
+| `idle` | **60 s** | `20–60 s` | `155.6 → 155.6` | **`+0.000 MiB/min`** | `99.2` | **`0.73%`** | `27 → 27` | `187 → 187` | `rf=1` (true idle) |
+| `static_1m` | **60 s** | `20–60 s` | `232.7 → 232.7` | **`+0.000 MiB/min`** | `145.7` | **`0.71%`** | `27 → 27` | `188 → 188` | `rf=1` (true idle) |
+| `dynamic_1m_10hz` | **55 s** | `10–40 s` (undisturbed) | `299.1 → 299.1` | **`+0.000 MiB/min`** | `202.5` | **`6.7%`** | `27 → 27` | `191 → 192` | `rx=550 == sr(1)+gc(549)==us(549)` |
+| `kitti_seq07` | **60 s** | `20–60 s` | `182.0 → 182.4` | **`+0.600 MiB/min`** | `111.9 → 112.1` | **`3.24%`** | `27 → 27` | `191 → 191` | `rx=578 == tr(2)+gc(576)==us(576)` |
+
+  > *Note:* In `dynamic_1m_10hz`, an interactive window/input burst at `t=45–50 s` pushed `rendered_frames` from `450 → 765` and caused a one-time `+3.1 MiB` (`299.1 → 302.2 MiB`) / `+9 FD` step (naive `[20–55 s]` slope `+6.171 MiB/min`), then immediately plateaued flat at `302.2 MiB` / `6.8% CPU`.
+- **30-min (1800 s) Soak:** **Unverified / Incomplete.** Run `KITTI_ROOT=/path/to/kitti bash scripts/phase35_soak.sh 1800 10` for full 30-minute per-scenario validation (a 60 s or 180 s run is **not** a substitute for 30-minute soak verification).
 
 ## 8. Reproducing Benchmarks
 To avoid overwriting historical data, override `BAMBOVIZ_RESULTS_DIR`:
