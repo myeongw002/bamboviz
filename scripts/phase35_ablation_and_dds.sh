@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/home/myungw00/PROJECT/bamboviz
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_PIPE="$ROOT/results/phase_3_5/pipeline"
 OUT_DDS="$ROOT/results/phase_3_5/dds"
 OUT_LOG="$ROOT/results/phase_3_5/logs"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/home/myungw00/PROJECT/bamboviz
-KITTI_ROOT=/media/myungw00/256GB_SSD/kitti
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KITTI_ROOT="${KITTI_ROOT:-}"
 OUT_RV="$ROOT/results/phase_3_5/rviz2"
 OUT_LOG="$ROOT/results/phase_3_5/logs"
 mkdir -p "$OUT_RV" "$OUT_LOG"

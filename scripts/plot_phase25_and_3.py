@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-ROOT = Path("/home/myungw00/PROJECT/bamboviz")
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def read_csv_rows(path: Path):

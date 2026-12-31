@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/home/myungw00/PROJECT/bamboviz
-KITTI_ROOT=/media/myungw00/256GB_SSD/kitti
-OUT="$ROOT/results/phase_3_5/stability"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KITTI_ROOT="${KITTI_ROOT:-}"
+OUT="${BAMBOVIZ_RESULTS_DIR:-$ROOT/results/phase_3_6/stability}"
 mkdir -p "$OUT"
 
 set +u
@@ -18,7 +18,7 @@ run_soak() {
   local csv="$OUT/soak_${name}.csv"
   local bstats="/tmp/soak_bstats_${name}.csv"
   rm -f "$csv" "$bstats"
-  echo "elapsed_s,rss_mb,pss_mb,private_dirty_mb,cpu_pct,threads,fds,sys_gpu_pct,sys_vram_mb,rendered_frames,unique_ros_rendered,active_gpu_buffers,pending_callbacks,rx_count,replaced_count,tf_rejected" > "$csv"
+  echo "elapsed_s,rss_mb,pss_mb,private_dirty_mb,cpu_pct,threads,fds,sys_gpu_pct,sys_vram_mb,rendered_frames,gpu_committed,unique_submitted,active_gpu_buffers,pending_callbacks,rx_count,raw_replaced,snap_replaced,tf_rejected" > "$csv"
 
   local ppid=""
   if [[ -n "$pub_cmd" ]]; then
@@ -52,14 +52,14 @@ run_soak() {
     fi
     prev_c=$c
 
-    local rf=0 ur=0 ab=0 pc=0 rx=0 rp=0 tr=0
+    local rf=0 gc=0 us=0 ab=0 pc=0 rx=0 rr=0 sr=0 tr=0
     if [[ -f "$bstats" ]]; then
       local last; last=$(tail -n 1 "$bstats" 2>/dev/null || true)
       if [[ -n "$last" && "$last" != elapsed_s* ]]; then
-        IFS=',' read -r _ rf ur _ _ _ _ ab pc _ _ _ _ _ _ _ _ rx rp _ _ _ tr _ <<< "$last"
+        IFS=',' read -r _ rf gc us _ _ _ _ _ ab pc _ _ _ _ _ _ _ _ rx rr _ _ _ _ tr sr _ _ <<< "$last"
       fi
     fi
-    echo "$el,$rss,$pss,$pdirty,$cpu,$thr,$fds,$gpu_u,$vram,$rf,$ur,$ab,$pc,$rx,$rp,$tr" >> "$csv"
+    echo "$el,$rss,$pss,$pdirty,$cpu,$thr,$fds,$gpu_u,$vram,$rf,$gc,$us,$ab,$pc,$rx,$rr,$sr,$tr" >> "$csv"
     sleep "$INTERVAL"
   done
 
@@ -80,7 +80,11 @@ run_soak "static_1m" "" "--points 1000000 --width 1280 --height 720 --exact-size
 run_soak "dynamic_1m_10hz" \
   "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_test_publisher --topic /soak_dyn --points 1000000 --rate 10 --mode preallocated --reliable --static-tf --duration $((DUR + 15))" \
   "--ros-topic /soak_dyn --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
-run_soak "kitti_seq07" \
-  "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_kitti_publisher --kitti-root $KITTI_ROOT --sequence 07 --topic /soak_kitti --speed 1.0 --loop --duration $((DUR + 15))" \
-  "--ros-topic /soak_kitti --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
+if [[ -n "$KITTI_ROOT" && -d "$KITTI_ROOT/data_odometry_velodyne/sequences/07/velodyne" ]]; then
+  run_soak "kitti_seq07" \
+    "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_kitti_publisher --kitti-root $KITTI_ROOT --sequence 07 --topic /soak_kitti --speed 1.0 --loop --duration $((DUR + 15))" \
+    "--ros-topic /soak_kitti --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
+else
+  echo "[soak] Skipping kitti_seq07 (set KITTI_ROOT to enable)"
+fi
 echo "=== SOAK SUITE COMPLETE ==="

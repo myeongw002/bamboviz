@@ -14,21 +14,35 @@ option(BAMBOVIZ_ENABLE_ROS2 "Enable ROS2 Jazzy PointCloud2 and TF2 integration" 
 option(BAMBOVIZ_BUILD_GUI "Build BamboUI integrated GUI application" ON)
 option(BAMBOVIZ_BUILD_BENCHMARKS "Build benchmark executables" ON)
 option(BAMBOVIZ_BUILD_TESTS "Build automated tests" ON)
+option(BAMBOVIZ_BUILD_EXAMPLES "Build standalone examples (e.g. minimal_dawn_surface)" ON)
 
 find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 find_package(Threads REQUIRED)
 
-# Pinned BamboUI & Dawn (built inside third_party/bamboui).
-set(BAMBOUI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/bamboui")
+# Pinned BamboUI & Dawn (built inside third_party/bamboui by default).
+if(NOT DEFINED BAMBOUI_ROOT)
+    if(DEFINED ENV{BAMBOUI_ROOT})
+        set(BAMBOUI_ROOT "$ENV{BAMBOUI_ROOT}")
+    else()
+        set(BAMBOUI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/bamboui")
+    endif()
+endif()
+if(NOT DEFINED DAWN_ROOT)
+    if(DEFINED ENV{DAWN_ROOT})
+        set(DAWN_ROOT "$ENV{DAWN_ROOT}")
+    else()
+        set(DAWN_ROOT "${BAMBOUI_ROOT}/third_party/dawn")
+    endif()
+endif()
 set(BAMBOUI_BUILD_DIR "${BAMBOUI_ROOT}/build")
 set(BAMBOUI_LIB "${BAMBOUI_BUILD_DIR}/libbamboo.so")
-set(DAWN_DIR_ROOT "${BAMBOUI_ROOT}/third_party/dawn")
+set(DAWN_DIR_ROOT "${DAWN_ROOT}")
 set(DAWN_CMAKE_DIR "${DAWN_DIR_ROOT}/lib64/cmake/Dawn")
 if(NOT EXISTS "${DAWN_CMAKE_DIR}/DawnConfig.cmake")
     set(DAWN_CMAKE_DIR "${DAWN_DIR_ROOT}/lib/cmake/Dawn")
 endif()
 if(NOT EXISTS "${DAWN_CMAKE_DIR}/DawnConfig.cmake")
-    message(FATAL_ERROR "Dawn not found under ${DAWN_DIR_ROOT}. Run scripts/setup_bamboui.sh and build third_party/bamboui first.")
+    message(FATAL_ERROR "Dawn not found under ${DAWN_DIR_ROOT}. Run ./scripts/bootstrap.sh first.")
 endif()
 find_package(Dawn CONFIG REQUIRED PATHS "${DAWN_CMAKE_DIR}" NO_DEFAULT_PATH)
 
@@ -130,6 +144,10 @@ if(BAMBOVIZ_BUILD_GUI AND EXISTS "${BAMBOUI_LIB}")
     set_target_properties(bamboviz_app PROPERTIES
         BUILD_RPATH "${BAMBOUI_BUILD_DIR}"
         INSTALL_RPATH "${BAMBOUI_BUILD_DIR}")
+
+    if(BAMBOVIZ_BUILD_EXAMPLES)
+        add_subdirectory(examples/minimal_dawn_surface)
+    endif()
 endif()
 
 # ── Benchmarks ──────────────────────────────────────────────────────────────

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/home/myungw00/PROJECT/bamboviz
-KITTI_ROOT=/media/myungw00/256GB_SSD/kitti
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KITTI_ROOT="${KITTI_ROOT:-}"
 OUT_KITTI="$ROOT/results/phase_3_5/kitti"
 OUT_START="$ROOT/results/phase_3_5/startup"
 OUT_UI="$ROOT/results/phase_3_5/ui"
@@ -69,7 +69,8 @@ python3 - << 'EOF' > "$OUT_KITTI/kitti_transform_check.log"
 import numpy as np
 from pathlib import Path
 
-root = Path("/media/myungw00/256GB_SSD/kitti")
+import os
+root = Path(os.environ["KITTI_ROOT"])
 for seq in ["00", "07"]:
     calib_p = root / f"data_odometry_calib/sequences/{seq}/calib.txt"
     poses_p = root / f"data_odometry_poses/poses/{seq}.txt"

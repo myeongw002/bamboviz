@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=/home/myungw00/PROJECT/bamboviz
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 set +u
 source /opt/ros/jazzy/setup.bash
 set -u
@@ -20,7 +20,7 @@ elif [[ "$MODE" == "fix" ]]; then
   rm -f /tmp/cmp_pub_*.log /tmp/cmp_rviz2_*.log /tmp/cmp_bamboviz_*.log
 fi
 
-KITTI_BIN="/home/myungw00/PROJECT/kitti_tracking_vlp16/data/reconstructed_scenes/0000/000100/scene_combined.bin"
+KITTI_BIN="${KITTI_BIN:-}"
 
 run_ros2_scenario() {
   local name="$1"; local pts="$2"; local rate="$3"; local extra="$4"; local dur="${5:-10}"; local warmup="${6:-3}"; local presleep="${7:-1}"
