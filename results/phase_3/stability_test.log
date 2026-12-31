@@ -1,0 +1,57 @@
+=== bamboviz Phase 3 Stability Verification ===
+Date: 2026-12-31T18:12:04+09:00
+Git Commit: f188f2fdc2084edd5bb1a23841e6f4d348bc2fb3
+Note: 30-minute continuous soak NOT executed; running 60s sustained 1M@10Hz soak + repeated integration/parser cycles + publisher stop/restart.
+
+--- [1/3] 5x Consecutive Malformed Parser & ROS2 Integration Loops ---
+Iteration 1:
+Total parser test failures: 0
+[WARN] [1798708325.258923748] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+
+Total ROS2 integration failures: 0
+Iteration 2:
+Total parser test failures: 0
+[WARN] [1798708325.940500274] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+
+Total ROS2 integration failures: 0
+Iteration 3:
+Total parser test failures: 0
+[WARN] [1798708326.619834216] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+
+Total ROS2 integration failures: 0
+Iteration 4:
+Total parser test failures: 0
+[WARN] [1798708327.301867247] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+
+Total ROS2 integration failures: 0
+Iteration 5:
+Total parser test failures: 0
+[WARN] [1798708327.984336934] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+
+Total ROS2 integration failures: 0
+
+--- [2/3] 60s Sustained ROS2 1M @ 10Hz Soak + VmRSS Sampling ---
+t=0s: VmRSS=3.3 MiB, PSS=3.0 MiB
+t=10s: VmRSS=1078.8 MiB, PSS=638.3 MiB
+t=20s: VmRSS=1079.9 MiB, PSS=639.4 MiB
+t=30s: VmRSS=1081.4 MiB, PSS=641.0 MiB
+t=40s: VmRSS=1084.0 MiB, PSS=643.6 MiB
+t=50s: VmRSS=1084.6 MiB, PSS=644.1 MiB
+t=60s: VmRSS=1085.2 MiB, PSS=644.7 MiB
+Soak bench output:
+Warning: maxDynamicUniformBuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit.
+Warning: maxDynamicStorageBuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit.
+[ros2_bench Soak_1M_10Hz_60s] rx=8.1Hz proc=8.1Hz up=8.1Hz uniq=8.1Hz repl=0.0% fps=3731.4 gpu=0.220ms parse=0.036ms lat_sub_med=2.40ms lat_sub_p99=4.18ms lat_gpu_med=3.39ms cpu=13.0% rss=1085.3MiB vram=2476MiB tf=OK (Exact Stamp)
+Soak CSV:
+scenario,points,path,rx_hz,proc_hz,upload_hz,unique_hz,replace_pct,display_fps,gpu_render_ms,parse_med_ms,upload_med_ms,lat_proc_med_ms,lat_proc_p95_ms,lat_sub_med_ms,lat_sub_p95_ms,lat_sub_p99_ms,lat_sub_max_ms,lat_gpu_med_ms,lat_gpu_p95_ms,cpu_pct,ram_rss_mb,ram_pss_mb,gpu_util_pct,vram_used_mb,invalid_msgs,tf_rejected,tf_status
+Soak_1M_10Hz_60s,1000000,Direct,8.11541,8.11541,8.06542,8.06542,0,3731.44,0.220394,0.036072,1.00046,0.0739635,0.13634,2.39844,3.78654,4.18199,48.6988,3.39318,4.7462,13.0313,1085.35,644.899,93,2476,0,0,"OK (Exact Stamp)"
+
+--- [3/3] Publisher Stop & Restart Mid-Stream ---
+Publisher 1 stopped; sleeping 3s with zero publisher...
+Starting Publisher 2...
+Stop/Restart bench output:
+Warning: maxDynamicUniformBuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit.
+Warning: maxDynamicStorageBuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit.
+[ros2_bench PubStopRestart] rx=6.1Hz proc=6.1Hz up=6.0Hz uniq=6.0Hz repl=0.0% fps=6986.1 gpu=0.109ms parse=0.030ms lat_sub_med=1.07ms lat_sub_p99=12.70ms lat_gpu_med=1.68ms cpu=16.6% rss=991.9MiB vram=2468MiB tf=OK (Exact Stamp)
+
+=== STABILITY VERIFICATION COMPLETE (exit 0) ===

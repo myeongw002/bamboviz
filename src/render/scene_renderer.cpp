@@ -19,6 +19,29 @@ const char* to_string(PointRenderMode mode) {
     return "Unknown";
 }
 
+const char* to_string(ColorMode mode) {
+    switch (mode) {
+        case ColorMode::Flat: return "Flat";
+        case ColorMode::HeightZ: return "HeightZ";
+        case ColorMode::Distance: return "Distance";
+        case ColorMode::Intensity: return "Intensity";
+        case ColorMode::Reflectivity: return "Reflectivity";
+        case ColorMode::RGB: return "RGB";
+        case ColorMode::Ring: return "Ring";
+    }
+    return "Unknown";
+}
+
+const char* to_string(Colormap cm) {
+    switch (cm) {
+        case Colormap::Turbo: return "Turbo";
+        case Colormap::Viridis: return "Viridis";
+        case Colormap::Grayscale: return "Grayscale";
+        case Colormap::Rainbow: return "Rainbow";
+    }
+    return "Unknown";
+}
+
 namespace {
 
 struct LinesUniforms {
@@ -34,11 +57,24 @@ struct PointUniforms {
     float point_size_px;
     uint32_t point_count;
     uint32_t stride_words;
-    uint32_t layout_mode;
-    float min_z;
-    float max_z;
+    uint32_t x_word;
+    uint32_t y_word;
+    uint32_t z_word;
+    uint32_t color_word;
+    uint32_t color_mode;
+    uint32_t colormap;
+    uint32_t flags;
+    float min_val;
+    float max_val;
+    float min_range_sq;
+    float max_range_sq;
+    float flat_color[4];
+    uint32_t color_byte_off;
+    uint32_t pad0;
+    uint32_t pad1;
+    uint32_t pad2;
 };
-static_assert(sizeof(PointUniforms) == 160);
+static_assert(sizeof(PointUniforms) == 224);
 
 struct FilterParams {
     uint32_t point_count;
@@ -55,6 +91,26 @@ wgpu::ShaderModule make_wgsl(wgpu::Device device, const char* code, const char* 
     desc.nextInChain = &wgsl;
     desc.label = label;
     return device.CreateShaderModule(&desc);
+}
+
+GpuPointLayoutDesc synthetic_to_layout(const SyntheticCloud& cloud) {
+    GpuPointLayoutDesc d{};
+    d.point_count = cloud.point_count;
+    d.stride_bytes = cloud.stride_bytes;
+    d.x_byte_offset = 0;
+    d.y_byte_offset = 4;
+    d.z_byte_offset = 8;
+    d.min_z = cloud.min_z;
+    d.max_z = cloud.max_z;
+    d.max_dist = 40.0f;
+    if (cloud.layout == PointLayout::XYZI) {
+        d.intensity = {true, 12, ScalarFieldType::Float32, 0.0f, 1.0f};
+    } else if (cloud.layout == PointLayout::XYZRGB) {
+        d.rgb = {true, 12, ScalarFieldType::Uint32, 0.0f, 1.0f};
+    } else if (cloud.layout == PointLayout::Padded32B) {
+        d.intensity = {true, 16, ScalarFieldType::Float32, 0.0f, 1.0f};
+    }
+    return d;
 }
 
 } // namespace
@@ -90,7 +146,6 @@ bool SceneRenderer::init(wgpu::Instance instance,
     pc_buffer_.init(instance_, device_, queue_, BufferStrategy::PersistentWriteBuffer);
     gpu_timer_.init(instance_, device_, 2);
 
-    // Upload static Ground Grid + XYZ Axes once.
     const auto grid = SyntheticPointCloudGenerator::build_grid_and_axes(20.0f, 1.0f, 3.0f);
     grid_vertex_count_ = uint32_t(grid.size());
     wgpu::BufferDescriptor gbd{};
@@ -131,7 +186,6 @@ void SceneRenderer::shutdown() {
 }
 
 bool SceneRenderer::create_pipelines(std::string* error) {
-    // ── Lines Pipeline (Grid + XYZ Axes) ───────────────────────────────────
     lines_shader_ = make_wgsl(device_, shaders::kLinesWGSL, "bamboviz lines");
     if (!lines_shader_) {
         if (error) *error = "Failed to compile lines.wgsl";
@@ -168,9 +222,22 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     l_vbl.attributeCount = 2;
     l_vbl.attributes = l_attrs;
 
+    wgpu::BlendState alpha_blend{};
+    alpha_blend.color.operation = wgpu::BlendOperation::Add;
+    alpha_blend.color.srcFactor = wgpu::BlendFactor::SrcAlpha;
+    alpha_blend.color.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+    alpha_blend.alpha.operation = wgpu::BlendOperation::Add;
+    alpha_blend.alpha.srcFactor = wgpu::BlendFactor::One;
+    alpha_blend.alpha.dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha;
+
     wgpu::ColorTargetState color_target{};
     color_target.format = color_format_;
     color_target.writeMask = wgpu::ColorWriteMask::All;
+
+    wgpu::ColorTargetState pc_color_target{};
+    pc_color_target.format = color_format_;
+    pc_color_target.blend = &alpha_blend;
+    pc_color_target.writeMask = wgpu::ColorWriteMask::All;
 
     wgpu::DepthStencilState depth_state{};
     depth_state.format = depth_format_;
@@ -217,7 +284,6 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     lbg_desc.entries = &lbg_entry;
     lines_bg_ = device_.CreateBindGroup(&lbg_desc);
 
-    // ── PointCloud Pipelines (PointList + InstancedQuad) ───────────────────
     pc_pointlist_shader_ = make_wgsl(device_, shaders::kPointCloudPointListWGSL, "bamboviz pc pointlist");
     pc_quad_shader_ = make_wgsl(device_, shaders::kPointCloudQuadWGSL, "bamboviz pc quad");
     if (!pc_pointlist_shader_ || !pc_quad_shader_) {
@@ -244,12 +310,11 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     pc_pl_desc.bindGroupLayouts = &pc_bgl_;
     wgpu::PipelineLayout pc_pl = device_.CreatePipelineLayout(&pc_pl_desc);
 
-    // PointList (1px)
     wgpu::FragmentState pl_fs{};
     pl_fs.module = pc_pointlist_shader_;
     pl_fs.entryPoint = "fs_main";
     pl_fs.targetCount = 1;
-    pl_fs.targets = &color_target;
+    pl_fs.targets = &pc_color_target;
 
     wgpu::RenderPipelineDescriptor pl_pd{};
     pl_pd.label = "bamboviz pc pointlist pipeline";
@@ -263,12 +328,11 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     pl_pd.multisample.count = 1;
     pc_pointlist_pipeline_ = device_.CreateRenderPipeline(&pl_pd);
 
-    // Instanced Quad (variable px)
     wgpu::FragmentState q_fs{};
     q_fs.module = pc_quad_shader_;
     q_fs.entryPoint = "fs_main";
     q_fs.targetCount = 1;
-    q_fs.targets = &color_target;
+    q_fs.targets = &pc_color_target;
 
     wgpu::RenderPipelineDescriptor q_pd{};
     q_pd.label = "bamboviz pc quad pipeline";
@@ -293,24 +357,19 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     pcu_desc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
     pc_uniform_buf_ = device_.CreateBuffer(&pcu_desc);
 
-    // ── Compute Filter Pipeline ────────────────────────────────────────────
     filter_shader_ = make_wgsl(device_, shaders::kPointCloudFilterWGSL, "bamboviz pc filter");
     if (!filter_shader_) {
         if (error) *error = "Failed to compile pointcloud_filter.wgsl";
         return false;
     }
     wgpu::BindGroupLayoutEntry f_entries[4]{};
-    f_entries[0].binding = 0;
-    f_entries[0].visibility = wgpu::ShaderStage::Compute;
+    f_entries[0].binding = 0; f_entries[0].visibility = wgpu::ShaderStage::Compute;
     f_entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
-    f_entries[1].binding = 1;
-    f_entries[1].visibility = wgpu::ShaderStage::Compute;
+    f_entries[1].binding = 1; f_entries[1].visibility = wgpu::ShaderStage::Compute;
     f_entries[1].buffer.type = wgpu::BufferBindingType::ReadOnlyStorage;
-    f_entries[2].binding = 2;
-    f_entries[2].visibility = wgpu::ShaderStage::Compute;
+    f_entries[2].binding = 2; f_entries[2].visibility = wgpu::ShaderStage::Compute;
     f_entries[2].buffer.type = wgpu::BufferBindingType::Storage;
-    f_entries[3].binding = 3;
-    f_entries[3].visibility = wgpu::ShaderStage::Compute;
+    f_entries[3].binding = 3; f_entries[3].visibility = wgpu::ShaderStage::Compute;
     f_entries[3].buffer.type = wgpu::BufferBindingType::Storage;
 
     wgpu::BindGroupLayoutDescriptor f_bgl_desc{};
@@ -360,6 +419,10 @@ void SceneRenderer::rebuild_point_bind_group() {
     pc_bg_generation_ = pc_buffer_.generation();
 }
 
+void SceneRenderer::poll_async_buffers() {
+    pc_buffer_.poll();
+}
+
 void SceneRenderer::set_point_cloud_transform(const std::array<float, 16>& model_col_major) {
     pc_model_matrix_ = model_col_major;
 }
@@ -368,16 +431,30 @@ void SceneRenderer::set_buffer_strategy(BufferStrategy strategy) {
     pc_buffer_.set_strategy(strategy);
 }
 
-bool SceneRenderer::set_point_cloud(const SyntheticCloud& cloud, BufferStrategy strategy) {
+bool SceneRenderer::set_point_cloud(const SyntheticCloud& cloud,
+                                    BufferStrategy strategy,
+                                    bool* out_uploaded) {
+    return set_point_cloud_raw(cloud.bytes, synthetic_to_layout(cloud), strategy, out_uploaded);
+}
+
+bool SceneRenderer::set_point_cloud_raw(std::span<const uint8_t> bytes,
+                                        const GpuPointLayoutDesc& layout,
+                                        BufferStrategy strategy,
+                                        bool* out_uploaded) {
+    if (out_uploaded) *out_uploaded = false;
     if (!initialized_) return false;
     pc_buffer_.set_strategy(strategy);
-    point_count_ = cloud.point_count;
-    point_layout_ = cloud.layout;
-    min_z_ = cloud.min_z;
-    max_z_ = cloud.max_z;
-    if (cloud.bytes.empty()) return true;
+    if (bytes.empty() || layout.point_count == 0) {
+        layout_desc_ = layout;
+        return true;
+    }
 
-    const bool changed = pc_buffer_.upload(cloud.bytes);
+    bool uploaded = false;
+    const bool changed = pc_buffer_.upload(bytes, 0, &uploaded);
+    if (uploaded) {
+        layout_desc_ = layout;
+    }
+    if (out_uploaded) *out_uploaded = uploaded;
     if (changed || !pc_bg_ || pc_bg_generation_ != pc_buffer_.generation()) {
         rebuild_point_bind_group();
     }
@@ -406,17 +483,65 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
     queue_.WriteBuffer(lines_uniform_buf_, 0, &lu, sizeof(lu));
     uniform_bytes += sizeof(lu);
 
+    // Resolve color field metadata for shader without re-uploading point cloud buffer.
+    GpuPointFieldInfo f{};
+    switch (settings.color_mode) {
+        case ColorMode::Intensity: f = layout_desc_.intensity; break;
+        case ColorMode::Reflectivity: f = layout_desc_.reflectivity; break;
+        case ColorMode::RGB: f = layout_desc_.rgb; break;
+        case ColorMode::Ring: f = layout_desc_.ring; break;
+        default: break;
+    }
+
+    uint32_t flags = 0;
+    if (settings.invert_colormap) flags |= 1u;
+    if (f.present) {
+        flags |= 2u;
+        if (f.type == ScalarFieldType::Uint32) flags |= 4u;
+        else if (f.type == ScalarFieldType::Uint8) flags |= 8u;
+        else if (f.type == ScalarFieldType::Uint16) flags |= 16u;
+    }
+
+    float min_v = settings.manual_min;
+    float max_v = settings.manual_max;
+    if (settings.auto_range) {
+        if (settings.color_mode == ColorMode::HeightZ) {
+            min_v = layout_desc_.min_z;
+            max_v = layout_desc_.max_z;
+        } else if (settings.color_mode == ColorMode::Distance) {
+            min_v = 0.0f;
+            max_v = std::max(1.0f, layout_desc_.max_dist);
+        } else if (f.present) {
+            min_v = f.auto_min;
+            max_v = std::max(f.auto_min + 0.001f, f.auto_max);
+        }
+    }
+
     PointUniforms pcu{};
     std::memcpy(pcu.view_proj, vp.data(), 64);
     std::memcpy(pcu.model, pc_model_matrix_.data(), 64);
     pcu.viewport_size[0] = float(width);
     pcu.viewport_size[1] = float(height);
     pcu.point_size_px = settings.point_size_px;
-    pcu.point_count = point_count_;
-    pcu.stride_words = layout_stride_words(point_layout_);
-    pcu.layout_mode = uint32_t(point_layout_);
-    pcu.min_z = min_z_;
-    pcu.max_z = max_z_;
+    pcu.point_count = layout_desc_.point_count;
+    pcu.stride_words = std::max(1u, layout_desc_.stride_bytes / 4u);
+    pcu.x_word = layout_desc_.x_byte_offset / 4u;
+    pcu.y_word = layout_desc_.y_byte_offset / 4u;
+    pcu.z_word = layout_desc_.z_byte_offset / 4u;
+    pcu.color_word = f.present ? (f.byte_offset / 4u) : 0u;
+    pcu.color_byte_off = f.present ? (f.byte_offset & 3u) : 0u;
+    pcu.color_mode = uint32_t(settings.color_mode);
+    pcu.colormap = uint32_t(settings.colormap);
+    pcu.flags = flags;
+    pcu.min_val = min_v;
+    pcu.max_val = max_v;
+    pcu.min_range_sq = settings.min_range * settings.min_range;
+    pcu.max_range_sq = settings.max_range * settings.max_range;
+    pcu.flat_color[0] = settings.flat_rgb[0];
+    pcu.flat_color[1] = settings.flat_rgb[1];
+    pcu.flat_color[2] = settings.flat_rgb[2];
+    pcu.flat_color[3] = settings.alpha;
+
     queue_.WriteBuffer(pc_uniform_buf_, 0, &pcu, sizeof(pcu));
     uniform_bytes += sizeof(pcu);
 
@@ -471,15 +596,15 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
         }
     }
 
-    if (settings.show_point_cloud && point_count_ > 0 && pc_bg_) {
+    if (settings.show_point_cloud && layout_desc_.point_count > 0 && pc_bg_) {
         pass.SetBindGroup(0, pc_bg_);
         if (settings.point_mode == PointRenderMode::PointList) {
             pass.SetPipeline(pc_pointlist_pipeline_);
-            pass.Draw(point_count_, 1, 0, 0);
+            pass.Draw(layout_desc_.point_count, 1, 0, 0);
             ++draws;
         } else {
             pass.SetPipeline(pc_quad_pipeline_);
-            pass.Draw(6, point_count_, 0, 0);
+            pass.Draw(6, layout_desc_.point_count, 0, 0);
             ++draws;
         }
     }
@@ -494,11 +619,13 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
     if (out_stats) {
         out_stats->encode_cpu_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         out_stats->upload_cpu_ms = pc_buffer_.last_upload_cpu_ms();
+        out_stats->upload_occurred = pc_buffer_.last_upload_occurred();
         out_stats->bytes_uploaded_pointcloud = pc_buffer_.last_upload_bytes();
         out_stats->bytes_uploaded_uniform = uniform_bytes;
         out_stats->buffer_allocations_total = pc_buffer_.total_allocations();
+        out_stats->busy_skipped_uploads = pc_buffer_.busy_skipped_uploads();
         out_stats->draw_calls = draws;
-        out_stats->point_count = point_count_;
+        out_stats->point_count = layout_desc_.point_count;
     }
     pc_buffer_.reset_frame_counters();
     return true;
@@ -511,11 +638,7 @@ double SceneRenderer::read_last_gpu_time_ms() {
 
 DepthTestResult SceneRenderer::run_depth_test_verification(const StandaloneGpuContext& ctx) {
     DepthTestResult res{};
-    if (!initialized_) {
-        res.message = "Renderer not initialized";
-        return res;
-    }
-
+    if (!initialized_) { res.message = "Renderer not initialized"; return res; }
     constexpr uint32_t W = 64, H = 64;
     const char* wgsl = R"(
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };
@@ -541,7 +664,6 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> }
     pd.fragment = &fs; pd.depthStencil = &ds; pd.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
     auto pipe = ctx.device().CreateRenderPipeline(&pd);
 
-    // Quad A (RED) is closer: depth = 0.25. Quad B (BLUE) is farther: depth = 0.75.
     const float red_quad[6 * 7] = {
         -0.5f, -0.5f, 0.25f, 1, 0, 0, 1,   0.5f, -0.5f, 0.25f, 1, 0, 0, 1,   0.5f,  0.5f, 0.25f, 1, 0, 0, 1,
         -0.5f, -0.5f, 0.25f, 1, 0, 0, 1,   0.5f,  0.5f, 0.25f, 1, 0, 0, 1,  -0.5f,  0.5f, 0.25f, 1, 0, 0, 1,
@@ -609,24 +731,13 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> }
 
 ComputeTestResult SceneRenderer::run_compute_verification(const StandaloneGpuContext& ctx) {
     ComputeTestResult res{};
-    if (!initialized_ || !filter_pipeline_) {
-        res.message = "Compute pipeline not initialized";
-        return res;
-    }
-
-    // 8 points: 5 valid finite inside radius 10, 1 NaN, 1 Inf, 1 outside radius 10.
+    if (!initialized_ || !filter_pipeline_) { res.message = "Compute pipeline not initialized"; return res; }
     constexpr uint32_t N = 8;
     const float qnan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
     const float pts[N * 4] = {
-        1, 0, 0, 1,
-        0, 2, 0, 1,
-        0, 0, 3, 1,
-        -1, -1, -1, 1,
-        5, 5, 0, 1,     // r^2 = 50 <= 100
-        qnan, 0, 0, 1,  // invalid NaN
-        0, inf, 0, 1,   // invalid Inf
-        20, 0, 0, 1,    // invalid > max_radius
+        1, 0, 0, 1, 0, 2, 0, 1, 0, 0, 3, 1, -1, -1, -1, 1,
+        5, 5, 0, 1, qnan, 0, 0, 1, 0, inf, 0, 1, 20, 0, 0, 1,
     };
     res.expected_valid_count = 5;
 
@@ -669,9 +780,7 @@ ComputeTestResult SceneRenderer::run_compute_verification(const StandaloneGpuCon
     ctx.queue().Submit(1, &cmd);
 
     auto bytes = ctx.read_buffer(count_buf, 4);
-    if (bytes.size() == 4) {
-        std::memcpy(&res.actual_valid_count, bytes.data(), 4);
-    }
+    if (bytes.size() == 4) std::memcpy(&res.actual_valid_count, bytes.data(), 4);
     res.passed = (res.actual_valid_count == res.expected_valid_count);
     res.message = res.passed ? "PASS: Compute filter counted 5/8 valid finite in-bounds points"
                              : "FAIL: Compute filter count mismatch";

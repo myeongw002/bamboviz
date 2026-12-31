@@ -19,11 +19,71 @@ enum class PointRenderMode : uint8_t {
     InstancedQuad = 1,  // Variable pixel-size expanded quads (2 tris/point)
 };
 
+enum class ColorMode : uint8_t {
+    Flat = 0,
+    HeightZ = 1,
+    Distance = 2,
+    Intensity = 3,
+    Reflectivity = 4,
+    RGB = 5,
+    Ring = 6,
+};
+
+enum class Colormap : uint8_t {
+    Turbo = 0,
+    Viridis = 1,
+    Grayscale = 2,
+    Rainbow = 3,
+};
+
 [[nodiscard]] const char* to_string(PointRenderMode mode);
+[[nodiscard]] const char* to_string(ColorMode mode);
+[[nodiscard]] const char* to_string(Colormap cm);
+
+enum class ScalarFieldType : uint8_t {
+    Float32 = 0,
+    Uint8 = 1,
+    Uint16 = 2,
+    Uint32 = 3,
+};
+
+// Framework-agnostic layout descriptor for GPU Direct Path decoding.
+struct GpuPointFieldInfo {
+    bool present = false;
+    uint32_t byte_offset = 0;
+    ScalarFieldType type = ScalarFieldType::Float32;
+    float auto_min = 0.0f;
+    float auto_max = 1.0f;
+};
+
+struct GpuPointLayoutDesc {
+    uint32_t point_count = 0;
+    uint32_t stride_bytes = 16; // must be multiple of 4 for Direct Path
+    uint32_t x_byte_offset = 0;
+    uint32_t y_byte_offset = 4;
+    uint32_t z_byte_offset = 8;
+    float min_z = -2.0f;
+    float max_z = 4.0f;
+    float max_dist = 40.0f;
+    GpuPointFieldInfo intensity{};
+    GpuPointFieldInfo reflectivity{};
+    GpuPointFieldInfo rgb{};
+    GpuPointFieldInfo ring{};
+};
 
 struct RenderSettings {
     PointRenderMode point_mode = PointRenderMode::PointList;
     float point_size_px = 3.0f;
+    ColorMode color_mode = ColorMode::HeightZ;
+    Colormap colormap = Colormap::Turbo;
+    bool invert_colormap = false;
+    bool auto_range = true;
+    float manual_min = -2.0f;
+    float manual_max = 4.0f;
+    float min_range = 0.0f;
+    float max_range = 500.0f;
+    float alpha = 1.0f;
+    std::array<float, 3> flat_rgb{0.3f, 0.8f, 1.0f};
     bool show_grid = true;
     bool show_axes = true;
     bool show_point_cloud = true;
@@ -34,9 +94,11 @@ struct RenderSettings {
 struct FrameRenderStats {
     double encode_cpu_ms = 0.0;
     double upload_cpu_ms = 0.0;
+    bool upload_occurred = false;
     uint64_t bytes_uploaded_pointcloud = 0;
     uint64_t bytes_uploaded_uniform = 0;
     uint64_t buffer_allocations_total = 0;
+    uint64_t busy_skipped_uploads = 0;
     uint32_t draw_calls = 0;
     uint32_t point_count = 0;
     double gpu_time_ms = -1.0;
@@ -56,8 +118,6 @@ struct ComputeTestResult {
     std::string message{};
 };
 
-// Framework-agnostic, ROS2-free WebGPU (Dawn) 3D renderer.
-// Operates on either a standalone Dawn device or BamboUI's shared Dawn device.
 class SceneRenderer {
 public:
     SceneRenderer() = default;
@@ -78,12 +138,18 @@ public:
     [[nodiscard]] wgpu::Device device() const { return device_; }
     [[nodiscard]] uint64_t validation_error_count() const { return validation_error_count_; }
 
-    // Upload point cloud data. Does NOT happen automatically during render().
-    bool set_point_cloud(const SyntheticCloud& cloud, BufferStrategy strategy = BufferStrategy::PersistentWriteBuffer);
+    // Upload synthetic cloud or raw ROS2-decoded cloud (zero re-upload on camera/TF/color change).
+    bool set_point_cloud(const SyntheticCloud& cloud,
+                         BufferStrategy strategy = BufferStrategy::PersistentWriteBuffer,
+                         bool* out_uploaded = nullptr);
+    bool set_point_cloud_raw(std::span<const uint8_t> bytes,
+                             const GpuPointLayoutDesc& layout,
+                             BufferStrategy strategy = BufferStrategy::PersistentWriteBuffer,
+                             bool* out_uploaded = nullptr);
+    void poll_async_buffers();
     void set_point_cloud_transform(const std::array<float, 16>& model_col_major);
     void set_buffer_strategy(BufferStrategy strategy);
 
-    // Records a complete depth-tested 3D pass into an externally owned CommandEncoder and views.
     bool render(wgpu::CommandEncoder encoder,
                 wgpu::TextureView color_view,
                 wgpu::TextureView depth_view,
@@ -94,17 +160,16 @@ public:
                 FrameRenderStats* out_stats = nullptr,
                 bool record_gpu_timestamp = false);
 
-    // Reads back the GPU timestamp recorded by the last render(..., record_gpu_timestamp=true).
     [[nodiscard]] double read_last_gpu_time_ms();
     [[nodiscard]] bool supports_gpu_timestamps() const { return gpu_timer_.supported(); }
 
-    // Verification helpers used by automated tests (Phase 1 checklist).
     DepthTestResult run_depth_test_verification(const StandaloneGpuContext& ctx);
     ComputeTestResult run_compute_verification(const StandaloneGpuContext& ctx);
 
     [[nodiscard]] uint64_t total_buffer_allocations() const { return pc_buffer_.total_allocations(); }
-    [[nodiscard]] uint32_t point_count() const { return point_count_; }
-    [[nodiscard]] PointLayout point_layout() const { return point_layout_; }
+    [[nodiscard]] uint64_t busy_skipped_uploads() const { return pc_buffer_.busy_skipped_uploads(); }
+    [[nodiscard]] uint32_t point_count() const { return layout_desc_.point_count; }
+    [[nodiscard]] const GpuPointLayoutDesc& layout_desc() const { return layout_desc_; }
 
 private:
     bool create_pipelines(std::string* error);
@@ -117,7 +182,6 @@ private:
     wgpu::TextureFormat color_format_ = wgpu::TextureFormat::RGBA8Unorm;
     wgpu::TextureFormat depth_format_ = wgpu::TextureFormat::Depth32Float;
 
-    // Lines (Ground Grid + XYZ Axes)
     wgpu::ShaderModule lines_shader_{};
     wgpu::BindGroupLayout lines_bgl_{};
     wgpu::RenderPipeline lines_pipeline_{};
@@ -126,7 +190,6 @@ private:
     wgpu::Buffer grid_vertex_buf_{};
     uint32_t grid_vertex_count_ = 0;
 
-    // PointCloud (PointList + InstancedQuad)
     wgpu::ShaderModule pc_pointlist_shader_{};
     wgpu::ShaderModule pc_quad_shader_{};
     wgpu::BindGroupLayout pc_bgl_{};
@@ -137,22 +200,17 @@ private:
     uint64_t pc_bg_generation_ = 0;
     PointCloudBuffer pc_buffer_{};
 
-    // Compute Shader
     wgpu::ShaderModule filter_shader_{};
     wgpu::ComputePipeline filter_pipeline_{};
     wgpu::BindGroupLayout filter_bgl_{};
 
-    // Scene state
     std::array<float, 16> pc_model_matrix_{
         1, 0, 0, 0,
         0, 1, 0, 0,
         0, 0, 1, 0,
         0, 0, 0, 1,
     };
-    uint32_t point_count_ = 0;
-    PointLayout point_layout_ = PointLayout::XYZI;
-    float min_z_ = -2.0f;
-    float max_z_ = 4.0f;
+    GpuPointLayoutDesc layout_desc_{};
 
     GpuTimer gpu_timer_{};
     uint64_t validation_error_count_ = 0;

@@ -30,7 +30,6 @@ uint64_t read_proc_cpu_ticks() {
     if (r == std::string::npos) return 0;
     std::istringstream iss(line.substr(r + 2));
     std::string tok;
-    // Skip fields 3..13 (11 fields), then read utime (14) + stime (15).
     for (int i = 0; i < 11; ++i) iss >> tok;
     uint64_t utime = 0, stime = 0;
     iss >> utime >> stime;
@@ -83,6 +82,19 @@ void sample_nvidia(double& out_util, double& out_vram_mb) {
 
 } // namespace
 
+StatsSummary compute_stats(const std::vector<double>& values) {
+    StatsSummary out{};
+    if (values.empty()) return out;
+    std::vector<double> sorted = values;
+    std::sort(sorted.begin(), sorted.end());
+    out.mean = std::accumulate(sorted.begin(), sorted.end(), 0.0) / double(sorted.size());
+    out.median = percentile(sorted, 0.50);
+    out.p95 = percentile(sorted, 0.95);
+    out.p99 = percentile(sorted, 0.99);
+    out.max = sorted.back();
+    return out;
+}
+
 SystemSnapshot Profiler::capture_system(bool sample_nvidia_smi) {
     SystemSnapshot s{};
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
@@ -99,10 +111,14 @@ SystemSnapshot Profiler::capture_system(bool sample_nvidia_smi) {
 void Profiler::reset() {
     frame_ms_.clear();
     encode_ms_.clear();
-    upload_ms_.clear();
+    upload_ms_all_frames_.clear();
+    upload_ms_actual_.clear();
     gpu_ms_.clear();
+    gpu_copy_ms_.clear();
     bytes_uploaded_total_ = 0;
-    dropped_frames_ = 0;
+    upload_count_ = 0;
+    missed_deadlines_ = 0;
+    pipeline_ = PipelineCounters{};
 }
 
 void Profiler::start_window() {
@@ -111,16 +127,25 @@ void Profiler::start_window() {
 }
 
 void Profiler::record_frame(double frame_ms, double encode_ms, double upload_ms,
-                            double gpu_ms, uint64_t bytes_uploaded, bool dropped) {
+                            double gpu_ms, uint64_t bytes_uploaded,
+                            bool upload_occurred, double gpu_copy_ms,
+                            bool missed_deadline) {
     frame_ms_.push_back(frame_ms);
     encode_ms_.push_back(encode_ms);
-    upload_ms_.push_back(upload_ms);
+    upload_ms_all_frames_.push_back(upload_ms);
+    if (upload_occurred) {
+        upload_ms_actual_.push_back(upload_ms);
+        ++upload_count_;
+    }
     if (gpu_ms >= 0.0) gpu_ms_.push_back(gpu_ms);
+    if (gpu_copy_ms >= 0.0) gpu_copy_ms_.push_back(gpu_copy_ms);
     bytes_uploaded_total_ += bytes_uploaded;
-    if (dropped) ++dropped_frames_;
+    if (missed_deadline) ++missed_deadlines_;
 }
 
-FrameSummary Profiler::finish_window(uint64_t buffer_allocations, bool sample_nvidia_smi) {
+FrameSummary Profiler::finish_window(uint64_t buffer_allocations,
+                                     bool sample_nvidia_smi,
+                                     bool deadline_measurable) {
     const SystemSnapshot end_snap = capture_system(sample_nvidia_smi);
     FrameSummary out{};
     out.sample_count = frame_ms_.size();
@@ -136,33 +161,49 @@ FrameSummary Profiler::finish_window(uint64_t buffer_allocations, bool sample_nv
     out.ram_pss_mb = end_snap.ram_pss_mb;
     out.gpu_util_percent = end_snap.gpu_util_percent;
     out.vram_used_mb = end_snap.vram_used_mb;
-    out.bytes_uploaded_total = bytes_uploaded_total_;
     out.buffer_allocations = buffer_allocations;
-    out.dropped_frames = dropped_frames_;
+    out.bytes_uploaded_total = bytes_uploaded_total_;
+    out.upload_count = upload_count_;
+    out.effective_upload_hz = double(upload_count_) / out.duration_s;
+    out.bytes_per_upload = upload_count_ > 0 ? double(bytes_uploaded_total_) / double(upload_count_) : 0.0;
+    out.upload_bandwidth_mb_s = (double(bytes_uploaded_total_) / (1024.0 * 1024.0)) / out.duration_s;
+    out.missed_frame_deadlines = deadline_measurable ? int64_t(missed_deadlines_) : -1;
+    out.presentation_drops = -1; // Not directly measurable without compositor present-feedback extension.
+    out.pipeline = pipeline_;
 
     if (!frame_ms_.empty()) {
-        std::vector<double> sorted = frame_ms_;
-        std::sort(sorted.begin(), sorted.end());
-        const double sum = std::accumulate(sorted.begin(), sorted.end(), 0.0);
-        out.avg_frame_ms = sum / double(sorted.size());
-        out.avg_fps = double(sorted.size()) / out.duration_s;
-        out.median_frame_ms = percentile(sorted, 0.50);
-        out.p95_frame_ms = percentile(sorted, 0.95);
-        out.p99_frame_ms = percentile(sorted, 0.99);
-        out.max_frame_ms = sorted.back();
-        out.bytes_uploaded_per_frame = double(bytes_uploaded_total_) / double(sorted.size());
+        const StatsSummary fs = compute_stats(frame_ms_);
+        out.avg_frame_ms = fs.mean;
+        out.avg_fps = double(frame_ms_.size()) / out.duration_s;
+        out.median_frame_ms = fs.median;
+        out.p95_frame_ms = fs.p95;
+        out.p99_frame_ms = fs.p99;
+        out.max_frame_ms = fs.max;
+        out.bytes_uploaded_per_frame = double(bytes_uploaded_total_) / double(frame_ms_.size());
     }
     if (!encode_ms_.empty()) {
         out.avg_encode_ms = std::accumulate(encode_ms_.begin(), encode_ms_.end(), 0.0) / double(encode_ms_.size());
     }
-    if (!upload_ms_.empty()) {
-        out.avg_upload_ms = std::accumulate(upload_ms_.begin(), upload_ms_.end(), 0.0) / double(upload_ms_.size());
+    if (!upload_ms_all_frames_.empty()) {
+        out.avg_upload_ms_per_frame = std::accumulate(upload_ms_all_frames_.begin(), upload_ms_all_frames_.end(), 0.0) /
+                                      double(upload_ms_all_frames_.size());
+    }
+    if (!upload_ms_actual_.empty()) {
+        const StatsSummary us = compute_stats(upload_ms_actual_);
+        out.avg_upload_ms_per_upload = us.mean;
+        out.upload_p50_ms = us.median;
+        out.upload_p95_ms = us.p95;
+        out.upload_p99_ms = us.p99;
+        out.upload_max_ms = us.max;
     }
     if (!gpu_ms_.empty()) {
-        std::vector<double> gs = gpu_ms_;
-        std::sort(gs.begin(), gs.end());
-        out.avg_gpu_ms = std::accumulate(gs.begin(), gs.end(), 0.0) / double(gs.size());
-        out.p95_gpu_ms = percentile(gs, 0.95);
+        const StatsSummary gs = compute_stats(gpu_ms_);
+        out.avg_gpu_ms = gs.mean;
+        out.p95_gpu_ms = gs.p95;
+    }
+    if (!gpu_copy_ms_.empty()) {
+        out.avg_gpu_copy_ms = std::accumulate(gpu_copy_ms_.begin(), gpu_copy_ms_.end(), 0.0) /
+                              double(gpu_copy_ms_.size());
     }
     return out;
 }

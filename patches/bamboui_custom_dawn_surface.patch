@@ -37,6 +37,34 @@ index 40f8605..83ebd57 100644
      // Dawn surface/device and the borrowed Cocoa layer must be torn down while
      // the GLFW NSView still exists.
      state.m_gpu.shutdown();
+diff --git a/src/gpu/bridge.cpp b/src/gpu/bridge.cpp
+index 7463363..d336ef3 100644
+--- a/src/gpu/bridge.cpp
++++ b/src/gpu/bridge.cpp
+@@ -36,6 +36,23 @@ Device wrap_wgpu_device(wgpu::Instance instance, wgpu::Device device, wgpu::Queu
+     state->limits = GpuLimits{};
+     state->info.adapter_name = std::move(adapter_name);
+     state->info.backend = std::move(backend);
++    if (device && (state->info.adapter_name.empty() || state->info.backend.empty())) {
++        wgpu::AdapterInfo info{};
++        if (device.GetAdapterInfo(&info) == wgpu::Status::Success) {
++            if (state->info.adapter_name.empty() && info.device.data) {
++                state->info.adapter_name.assign(info.device.data, info.device.length);
++            }
++            if (state->info.backend.empty()) {
++                switch (info.backendType) {
++                    case wgpu::BackendType::Vulkan: state->info.backend = "Vulkan"; break;
++                    case wgpu::BackendType::D3D12: state->info.backend = "D3D12"; break;
++                    case wgpu::BackendType::Metal: state->info.backend = "Metal"; break;
++                    case wgpu::BackendType::OpenGL: state->info.backend = "OpenGL"; break;
++                    default: state->info.backend = "Other"; break;
++                }
++            }
++        }
++    }
+     state->id = generation ? generation : g_bridge_generation.fetch_add(1);
+     state->info.device_generation = state->id;
+     return detail::Access::wrap(std::move(state));
 diff --git a/src/gpu/dawn/context.cpp b/src/gpu/dawn/context.cpp
 index f06eef5..d66646a 100644
 --- a/src/gpu/dawn/context.cpp

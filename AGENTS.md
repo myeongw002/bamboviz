@@ -3,7 +3,7 @@
 ## 1. Project Goal
 **bamboviz** is a clean-room, high-performance ROS2 3D/2D visualization tool built with **C++20**, **BamboUI**, and **WebGPU (Dawn / Vulkan)**.
 
-Current scope: **Phase 0 (Analysis & Design) → Phase 1 (Minimum Rendering PoC) → Phase 2 (PointCloud Performance Benchmark)**. Full ROS2 integration begins in Phase 3 after architectural validation.
+Current scope: **Phase 0–2 (Foundation & Benchmark) → Phase 2.5 (UI Scaling & Benchmark Audit) → Phase 3 (ROS2 Jazzy PointCloud2, TF2 & RViz2 Comparison)**. Phase 4+ covers additional 3D/2D displays and `rosbag2`/`MCAP` playback.
 
 ## 2. Clean-Room Implementation Rules
 - **NEVER** inspect, read, copy, or port RViz2 internal source code.
@@ -29,6 +29,8 @@ Current scope: **Phase 0 (Analysis & Design) → Phase 1 (Minimum Rendering PoC)
 
 ## 4. Architecture Constraints
 - `bamboviz_render` depends **only** on Dawn (`webgpu_cpp.h`), Eigen3, and the C++20 standard library.
+- `bamboviz_ui_theme` has zero BamboUI and zero ROS2 dependencies.
+- `bamboviz_ros2` is gated by `BAMBOVIZ_ENABLE_ROS2` so standalone rendering builds cleanly without ROS2.
 - Both `bamboviz_standalone` (Dawn standalone / headless / benchmark) and `bamboviz_app` (BamboUI + shared Dawn device) link the exact same `bamboviz_render`.
 - ROS2 coordinate convention: Right-handed **Z-up** (`X`=forward/red, `Y`=left/green, `Z`=up/blue).
 - WebGPU clip-space depth range: `[0, 1]`.
@@ -39,19 +41,22 @@ Current scope: **Phase 0 (Analysis & Design) → Phase 1 (Minimum Rendering PoC)
 cmake -S third_party/bamboui -B third_party/bamboui/build -DCMAKE_BUILD_TYPE=Release -DBAMBOO_WAYLAND=OFF
 cmake --build third_party/bamboui/build -j$(nproc) --target bamboo
 
-# Configure & build bamboviz
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+# Configure & build bamboviz (with ROS2 Jazzy)
+source /opt/ros/jazzy/setup.bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBAMBOVIZ_ENABLE_ROS2=ON
 cmake --build build -j$(nproc)
 
 # Run tests
 ctest --test-dir build --output-on-failure
 
-# Run Phase 2 benchmark suite
+# Run Phase 2 / 2.5 / 3 benchmarks & plots
 ./build/bamboviz_bench --output-dir results
 python3 scripts/plot_benchmarks.py --input-dir results --output-dir results/plots
+bash scripts/run_phase3_and_rviz2.sh all
+python3 scripts/plot_phase25_and_3.py
 ```
 
 ## 6. Key Files
 - `PROJECT_STATUS.md` — Always keep updated across phases.
 - `patches/bamboui_custom_dawn_surface.patch` — Minimal patch over BamboUI `565f68d6b8b2f73ceb029fe24d9457e6ad1cd3b7`.
-- `docs/01_environment.md` through `docs/07_roadmap.md` — Phase deliverables.
+- `docs/01_environment.md` through `docs/14_rviz2_comparison.md` — Phase deliverables.

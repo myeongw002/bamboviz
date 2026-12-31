@@ -53,11 +53,11 @@ struct CsvWriter {
             << s.avg_frame_ms << "," << s.median_frame_ms << "," << s.p95_frame_ms << ","
             << s.p99_frame_ms << "," << s.max_frame_ms << ","
             << s.avg_gpu_ms << "," << s.p95_gpu_ms << ","
-            << s.avg_encode_ms << "," << s.avg_upload_ms << ","
+            << s.avg_encode_ms << "," << s.avg_upload_ms_per_frame << ","
             << s.cpu_percent << "," << s.ram_rss_mb << "," << s.ram_pss_mb << ","
             << s.gpu_util_percent << "," << s.vram_used_mb << ","
             << s.bytes_uploaded_per_frame << "," << s.buffer_allocations << ","
-            << s.dropped_frames << "," << gen_ms << "\n";
+            << s.missed_frame_deadlines << "," << gen_ms << "\n";
         out.flush();
     }
 };
@@ -134,7 +134,7 @@ bamboviz::FrameSummary run_case(bamboviz::StandaloneGpuContext& gpu,
             const double frame_ms = std::chrono::duration<double, std::milli>(f1 - f0).count();
             if (measure) {
                 prof.record_frame(frame_ms, fs.encode_cpu_ms, fs.upload_cpu_ms, gpu_ms,
-                                  fs.bytes_uploaded_pointcloud, false);
+                                  fs.bytes_uploaded_pointcloud, fs.upload_occurred, -1.0, false);
             }
             ++frame_idx;
         }
@@ -227,8 +227,8 @@ int main(int argc, char** argv) {
     const bamboviz::BufferStrategy strategies[] = {
         bamboviz::BufferStrategy::BufferRecreation,
         bamboviz::BufferStrategy::PersistentWriteBuffer,
-        bamboviz::BufferStrategy::StagingDoubleBuffer,
-        bamboviz::BufferStrategy::StagingTripleBuffer,
+        bamboviz::BufferStrategy::SyncStagingDoubleBuffer,
+        bamboviz::BufferStrategy::SyncStagingTripleBuffer,
     };
     for (auto st : strategies) {
         BenchConfig c;
@@ -351,7 +351,7 @@ int main(int argc, char** argv) {
                         bamboviz::to_string(cfg.point_mode),
                         cfg.point_size_px, cfg.update_hz,
                         sum.avg_fps, sum.median_frame_ms, sum.p95_frame_ms,
-                        sum.avg_gpu_ms, sum.avg_upload_ms, sum.cpu_percent,
+                        sum.avg_gpu_ms, sum.avg_upload_ms_per_frame, sum.cpu_percent,
                         sum.ram_rss_mb, sum.vram_used_mb,
                         static_cast<unsigned long long>(sum.buffer_allocations));
             std::fflush(stdout);
