@@ -1,0 +1,4 @@
+target,input_hz,points,captures,duration_s,capture_hz,transitions,observed_update_hz,median_gap_ms,max_gap_ms,notes
+bamboviz_event,10.0,100000,414,10.0,41.38,100,10.0,97.5,126.0,viewport_bg_toggle
+bamboviz_fixed,10.0,100000,422,10.01,42.16,100,9.99,95.9,127.5,viewport_bg_toggle
+rviz2,10.0,100000,420,10.0,41.99,100,10.0,95.2,139.5,beacon_cluster_diff

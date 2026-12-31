@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KITTI_ROOT="${KITTI_ROOT:-/media/myungw00/256GB_SSD/kitti}"
+KITTI_ROOT="${KITTI_ROOT:-}"
 OUT="${BAMBOVIZ_RESULTS_DIR:-$ROOT/results/phase_3_7/stability}"
 PROG="$ROOT/results/phase_3_7/progress.json"
 mkdir -p "$OUT"

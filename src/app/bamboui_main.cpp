@@ -660,8 +660,8 @@ int main(int argc, char** argv) {
     }
 
     state->surface->set_with_depth(true);
-    const bool fixed_ros = (!state->event_driven && state->data_source == DataSourceMode::Ros2);
-    const bool anim_init = (state->continuous_orbit || state->dynamic_update || state->bench_active || fixed_ros);
+    const bool fixed_mode = !state->event_driven;
+    const bool anim_init = (state->continuous_orbit || state->dynamic_update || state->bench_active || fixed_mode);
     state->surface->set_animated(anim_init);
     state->surface->set_paint_hz(anim_init ? state->render_hz : 0.0f);
 
@@ -931,7 +931,7 @@ int main(int argc, char** argv) {
             // Refresh sidebar telemetry at most 4 Hz and ONLY when something actually changed.
             const bool need_ui_stats = state->continuous_orbit ||
                                        state->stats_dirty.load(std::memory_order_relaxed) ||
-                                       (!state->event_driven && state->data_source == DataSourceMode::Ros2);
+                                       (!state->event_driven);
             if (need_ui_stats && (ctx.now_seconds - state->last_ui_refresh_s) >= 0.25) {
                 state->last_ui_refresh_s = ctx.now_seconds;
                 state->stats_dirty.store(false, std::memory_order_relaxed);
@@ -1058,7 +1058,7 @@ int main(int argc, char** argv) {
                         cam_changed = true; ui_changed = true; break;
                     case 32: {                                                                // Space
                         state->continuous_orbit = !state->continuous_orbit;
-                        const bool anim = state->continuous_orbit || (!state->event_driven && state->data_source == DataSourceMode::Ros2);
+                        const bool anim = state->continuous_orbit || !state->event_driven;
                         state->surface->set_animated(anim);
                         state->surface->set_paint_hz(anim ? state->render_hz : 0.0f);
                         cam_changed = true; ui_changed = true; break;
@@ -1327,7 +1327,7 @@ int main(int argc, char** argv) {
                     .child(btn(state->continuous_orbit ? "Orbit: ON" : "Orbit: OFF", state->continuous_orbit,
                                [state, &ui]() {
                                    state->continuous_orbit = !state->continuous_orbit;
-                                   const bool anim = state->continuous_orbit || (!state->event_driven && state->data_source == DataSourceMode::Ros2);
+                                   const bool anim = state->continuous_orbit || !state->event_driven;
                                    state->surface->set_animated(anim);
                                    state->surface->set_paint_hz(anim ? state->render_hz : 0.0f);
                                    state->surface->invalidate();
@@ -1345,8 +1345,9 @@ int main(int argc, char** argv) {
                 items.push_back(div().flex().flex_row().gap(T.gap_sm()).full_width()
                     .child(btn("Synthetic", state->data_source == DataSourceMode::Synthetic, [state, &ui]() {
                         state->data_source = DataSourceMode::Synthetic;
-                        state->surface->set_animated(state->continuous_orbit);
-                        state->surface->set_paint_hz(state->continuous_orbit ? state->render_hz : 0.0f);
+                        const bool anim = state->continuous_orbit || !state->event_driven;
+                        state->surface->set_animated(anim);
+                        state->surface->set_paint_hz(anim ? state->render_hz : 0.0f);
                         regenerate_cloud(*state);
                         ui.request_repaint();
                     }))

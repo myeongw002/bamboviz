@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "build" / "bamboviz_app"
 PUB = ROOT / "build" / "bamboviz_test_publisher"
 KITTI_PUB = ROOT / "build" / "bamboviz_kitti_publisher"
-KITTI_ROOT = Path(os.environ.get("KITTI_ROOT", "/media/myungw00/256GB_SSD/kitti"))
+KITTI_ROOT = Path(os.environ.get("KITTI_ROOT", "")) if os.environ.get("KITTI_ROOT") else None
 
 OUT_DIR = ROOT / "results" / "phase_3_7" / "benchmarks"
 LOG_DIR = OUT_DIR / "logs"
@@ -188,7 +188,9 @@ def find_new_window(pattern: str, existing: set, timeout_s: float = 15.0):
                                     w = int(il.split()[1])
                                 elif il.strip().startswith("Height:"):
                                     h = int(il.split()[1])
-                            return wid, f"{w}x{h}"
+                            # Ignore RViz2 splash screen and tiny helper windows
+                            if w >= 800 and h >= 500:
+                                return wid, f"{w}x{h}"
         except Exception:
             pass
         time.sleep(0.05)
@@ -605,6 +607,8 @@ def start_publisher(scen: dict, total_dur: int, pub_log: Path):
             "--once", "--static-tf", "--duration", str(total_dur),
         ]
     elif mode == "kitti07":
+        if KITTI_ROOT is None or not (KITTI_ROOT / "data_odometry_velodyne" / "sequences" / "07" / "velodyne").is_dir():
+            raise RuntimeError("Set KITTI_ROOT environment variable to a valid KITTI Odometry directory.")
         cmd = [
             str(KITTI_PUB), "--kitti-root", str(KITTI_ROOT), "--sequence", "07",
             "--topic", scen["topic"], "--speed", "1.0", "--loop", "--duration", str(total_dur),

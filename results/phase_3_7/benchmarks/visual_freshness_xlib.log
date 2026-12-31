@@ -1,0 +1,7 @@
+=== Xlib Visual Freshness: bamboviz_event (10 Hz, 100K pts, 10 s) ===
+  -> caps=414 (41.38 Hz) transitions=100 (10.0 Hz) med_gap=97.5ms
+=== Xlib Visual Freshness: bamboviz_fixed (10 Hz, 100K pts, 10 s) ===
+  -> caps=422 (42.16 Hz) transitions=100 (9.99 Hz) med_gap=95.9ms
+=== Xlib Visual Freshness: rviz2 (10 Hz, 100K pts, 10 s) ===
+  -> caps=420 (41.99 Hz) transitions=100 (10.0 Hz) med_gap=95.2ms
+Saved -> /home/myungw00/PROJECT/bamboviz/results/phase_3_7/benchmarks/visual_freshness_xlib.csv

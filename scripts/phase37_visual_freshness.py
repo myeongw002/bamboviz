@@ -42,7 +42,7 @@ def find_win(dpy, pattern: str, existing: set, timeout_s=15.0):
                     if pattern in tag and w.id not in existing:
                         attrs = w.get_attributes()
                         geom = w.get_geometry()
-                        if attrs.map_state == X.IsViewable and geom.width >= 300 and geom.height >= 200:
+                        if attrs.map_state == X.IsViewable and geom.width >= 800 and geom.height >= 500:
                             return w, geom.width, geom.height
                     stack.extend(w.query_tree().children)
                 except Exception:
@@ -148,6 +148,8 @@ def capture_freshness(dpy, target: str, dur_s: float = 10.0, rate_hz: float = 10
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV)
 
     try:
+        if target == "rviz2":
+            time.sleep(2.5)  # allow RViz2 splash screen to close before finding main window
         win, w, h = find_win(dpy, pat, ex, timeout_s=15.0)
         if win is None:
             return {"target": target, "input_hz": rate_hz, "points": points, "captures": 0,
@@ -166,7 +168,18 @@ def capture_freshness(dpy, target: str, dur_s: float = 10.0, rate_hz: float = 10
         captures = 0
         t0 = time.monotonic()
         while time.monotonic() - t0 < dur_s:
-            raw = win.get_image(cx, cy, cw, ch, X.ZPixmap, 0xFFFFFFFF)
+            try:
+                raw = win.get_image(cx, cy, cw, ch, X.ZPixmap, 0xFFFFFFFF)
+            except Exception:
+                # Re-lookup main window once in case a transient window closed
+                win, w, h = find_win(dpy, pat, ex, timeout_s=5.0)
+                if win is None:
+                    break
+                cw = min(240, w)
+                ch = min(200, h)
+                cx = max(0, (w - cw) // 2)
+                cy = max(0, (h - ch) // 2)
+                continue
             arr = np.frombuffer(raw.data, dtype=np.uint8)
             if prev_arr is not None:
                 diff = float(np.mean(np.abs(arr.astype(np.int16) - prev_arr.astype(np.int16))))
