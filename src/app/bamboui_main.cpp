@@ -159,6 +159,7 @@ struct AppState {
     bool show_grid_cli_val = true;
     bool show_axes_cli_set = false;
     bool show_axes_cli_val = true;
+    bool color_mode_cli_set = false;
 #ifdef BAMBOVIZ_HAS_ROS2
     bamboviz::ros2::Ros2Bridge ros{};
     std::vector<bamboviz::ros2::TopicEntry> topics{};
@@ -335,6 +336,7 @@ int main(int argc, char** argv) {
         else if (arg == "--quad") state->settings.point_mode = bamboviz::PointRenderMode::InstancedQuad;
         else if (arg == "--point-size" && i + 1 < argc) state->settings.point_size_px = std::stof(argv[++i]);
         else if (arg == "--color-mode" && i + 1 < argc) {
+            state->color_mode_cli_set = true;
             std::string cm = argv[++i];
             if (cm == "flat") state->settings.color_mode = bamboviz::ColorMode::Flat;
             else if (cm == "z") state->settings.color_mode = bamboviz::ColorMode::HeightZ;
@@ -459,7 +461,7 @@ int main(int argc, char** argv) {
     {
         const auto t_c0 = std::chrono::steady_clock::now();
         if (state->data_source == DataSourceMode::Synthetic) {
-            state->settings.color_mode = bamboviz::ColorMode::Intensity;
+            if (!state->color_mode_cli_set) state->settings.color_mode = bamboviz::ColorMode::Intensity;
             regenerate_cloud(*state);
         }
         state->startup.t_cloud_prep_ms = ms_since(t_c0);
@@ -921,7 +923,13 @@ int main(int argc, char** argv) {
                     std::snprintf(vp_buf, sizeof(vp_buf), "Initializing");
                 }
                 items.push_back(metric_row("Viewport", vp_buf, c_label));
-                items.push_back(metric_row("Buffer", bamboviz::to_string(state->settings.buffer_strategy), c_label));
+                std::string buf_lbl = bamboviz::to_string(state->settings.buffer_strategy);
+                if (buf_lbl == "SyncStagingDoubleBuffer") buf_lbl = "SyncStaging2";
+                else if (buf_lbl == "SyncStagingTripleBuffer") buf_lbl = "SyncStaging3";
+                else if (buf_lbl == "AsyncStagingDoubleBuffer") buf_lbl = "AsyncStaging2";
+                else if (buf_lbl == "AsyncStagingTripleBuffer") buf_lbl = "AsyncStaging3";
+                else if (buf_lbl == "PersistentWriteBuffer") buf_lbl = "Persistent";
+                items.push_back(metric_row("Buffer", buf_lbl, c_label));
             }
             sb_children.push_back(make_card(std::move(items)));
         }
