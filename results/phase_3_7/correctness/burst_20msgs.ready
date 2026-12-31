@@ -1,0 +1,12 @@
+status=READY
+mode=Event-driven
+data_source=ROS2
+elapsed_ms=1642.88
+points=200000
+viewport=867x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=/p37_val_burst_20msgs
+fixed_frame=map
+epoch=3
+seq=2

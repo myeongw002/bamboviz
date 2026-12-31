@@ -1,9 +1,9 @@
 diff --git a/include/bamboo/gpu/ExternalDawnSurface.hpp b/include/bamboo/gpu/ExternalDawnSurface.hpp
 new file mode 100644
-index 0000000..a1f0ae0
+index 0000000..0947022
 --- /dev/null
 +++ b/include/bamboo/gpu/ExternalDawnSurface.hpp
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,129 @@
 +// Copyright 2026 BamboUI Contributors
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -55,12 +55,14 @@ index 0000000..a1f0ae0
 +class ExternalDawnSurface final : public CustomPaintSource {
 +public:
 +    using RecordFn = std::function<bool(const ExternalDawnContext&, std::string* error)>;
++    using PostSubmitFn = std::function<void(double now_seconds)>;
 +    using ShutdownFn = std::function<void()>;
 +
 +    ExternalDawnSurface() = default;
 +    ~ExternalDawnSurface() override = default;
 +
 +    void set_record_callback(RecordFn fn) { m_record = std::move(fn); }
++    void set_post_submit_callback(PostSubmitFn fn) { m_post_submit = std::move(fn); }
 +    void set_shutdown_callback(ShutdownFn fn) { m_shutdown = std::move(fn); }
 +    void set_animated(bool value) { m_animated.store(value, std::memory_order_relaxed); }
 +    void set_paint_hz(float hz) { m_paint_hz.store(hz, std::memory_order_relaxed); }
@@ -68,6 +70,7 @@ index 0000000..a1f0ae0
 +    void set_premultiplied(bool value) { m_premultiplied.store(value, std::memory_order_relaxed); }
 +
 +    void invalidate() const { m_generation.fetch_add(1, std::memory_order_relaxed); }
++    [[nodiscard]] uint64_t generation() const { return m_generation.load(std::memory_order_relaxed); }
 +    // Thread-safe wake-up for event-driven rendering from background worker threads
 +    // (e.g., ROS 2 ingestion). Sets a pending atomic flag and posts an empty GLFW event
 +    // so the main loop schedules a paint-only frame with no lost wake-up.
@@ -108,12 +111,17 @@ index 0000000..a1f0ae0
 +        return ok;
 +    }
 +
++    void frame_complete(double now_seconds) const override {
++        if (m_post_submit) m_post_submit(now_seconds);
++    }
++
 +    void notify_shutdown() const {
 +        if (m_shutdown) m_shutdown();
 +    }
 +
 +private:
 +    RecordFn m_record{};
++    PostSubmitFn m_post_submit{};
 +    ShutdownFn m_shutdown{};
 +    mutable std::atomic<uint64_t> m_generation{1};
 +    std::atomic<bool> m_animated{false};
@@ -138,126 +146,6 @@ index abf36b7..3055e1d 100644
  
  class CustomPaintSource {
  public:
-diff --git a/src/render/gpu_surfaces.cpp b/src/render/gpu_surfaces.cpp
-index 00135df..4876993 100644
---- a/src/render/gpu_surfaces.cpp
-+++ b/src/render/gpu_surfaces.cpp
-@@ -29,6 +29,7 @@
- #include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
- #include <bamboo/components/scene3d/Scene3DApi.hpp>
- #include <bamboo/native/NativeSurface.hpp>
-+#include <bamboo/gpu/ExternalDawnSurface.hpp>
- #include <bamboo/gpu/CommandEncoder.hpp>
- #include <bamboo/gpu/SharedTexture.hpp>
- #include <bamboo/scene3d/SceneRenderer.hpp>
-@@ -752,6 +753,83 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
-             return;
-         }
-         if (entry.raw_view == nullptr) return;
-+    } else if (source->kind() == CustomPaintKind::ExternalDawn) {
-+        const auto& ext = static_cast<const bamboo::gpu::ExternalDawnSurface&>(*source);
-+        const uint32_t max_dim = m_gpu->limits().max_offscreen_dimension;
-+        target_w = std::clamp(uint32_t(std::lround(box.w * scale)), 1u, max_dim);
-+        target_h = std::clamp(uint32_t(std::lround(box.h * scale)), 1u, max_dim);
-+        const bool with_depth = ext.with_depth();
-+        key = "ext:" + std::to_string(op.node_id) + ":" +
-+              std::to_string(reinterpret_cast<uintptr_t>(source));
-+        auto& entry = m_custom_targets[key];
-+        entry.last_used_frame = m_surface_frame;
-+        entry_ptr = &entry;
-+        bool resized = false;
-+        if (!entry.native_target.valid() || entry.native_target.has_depth() != with_depth) {
-+            entry.native_target = m_gpu->create_offscreen_target(
-+                target_w, target_h, bamboo::gpu::TextureFormat::RGBA8Unorm, with_depth);
-+            resized = true;
-+        } else if (entry.native_target.width() != target_w ||
-+                   entry.native_target.height() != target_h) {
-+            if (!m_gpu->resize_offscreen_target(entry.native_target, target_w, target_h)) {
-+                entry.native_target = bamboo::gpu::OffscreenTarget{};
-+            }
-+            resized = true;
-+        }
-+        if (!entry.native_target.valid()) {
-+            entry.failed = true;
-+            return;
-+        }
-+        if (resized || !entry.native_raw_view ||
-+            entry.width != target_w || entry.height != target_h) {
-+            entry.native_raw_view = gpubridge::view(entry.native_target.color_view());
-+            entry.raw_texture = gpubridge::texture(entry.native_target.color_texture());
-+            entry.raw_view = entry.native_raw_view;
-+            entry.width = target_w;
-+            entry.height = target_h;
-+            entry.native_texture_format = 0;
-+            entry.native_shared.reset();
-+            entry.composite_bg = wgpu::BindGroup();
-+            entry.composite_bg_generation = 0;
-+            entry.external_has_rendered = false;
-+        }
-+        const uint64_t sig = ext.content_signature(op.custom_time);
-+        if (!entry.external_has_rendered || entry.external_sig != sig || ext.animated()) {
-+            if (ext.animated() && ext.paint_hz() > 0.0f) {
-+                m_next_animation_time =
-+                    std::min(m_next_animation_time, op.custom_time + 1.0 / double(ext.paint_hz()));
-+            }
-+            bamboo::gpu::ExternalDawnContext ctx{};
-+            ctx.instance = gpubridge::instance(*m_gpu).Get();
-+            ctx.device = gpubridge::device(*m_gpu).Get();
-+            ctx.queue = gpubridge::queue(*m_gpu).Get();
-+            ctx.command_encoder = encoder.Get();
-+            ctx.color_view = entry.native_raw_view.Get();
-+            ctx.depth_view = with_depth ? gpubridge::view(entry.native_target.depth_view()).Get() : nullptr;
-+            ctx.width = target_w;
-+            ctx.height = target_h;
-+            ctx.device_generation = m_gpu->info().device_generation;
-+            ctx.now_seconds = op.custom_time;
-+            ctx.has_timestamp_query =
-+                bool(gpubridge::device(*m_gpu).HasFeature(wgpu::FeatureName::TimestampQuery));
-+            ctx.depth_enabled = with_depth;
-+            ctx.adapter_name = m_gpu->info().adapter_name;
-+            ctx.backend = m_gpu->info().backend;
-+            std::string ext_error;
-+            if (ext.record(ctx, &ext_error)) {
-+                entry.external_sig = sig;
-+                entry.external_has_rendered = true;
-+                entry.failed = false;
-+                entry.logged_error = false;
-+            } else {
-+                entry.failed = true;
-+                if (!entry.logged_error) {
-+                    entry.logged_error = true;
-+                    BAMBOO_ERROR("external_dawn: %s", ext_error.c_str());
-+                }
-+            }
-+        }
-+        if (entry.raw_view == nullptr) return;
-     } else {
-         return;
-     }
-@@ -795,6 +873,10 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
-                op.custom_source->kind() == CustomPaintKind::NativeSurface) {
-         if (static_cast<const native::NativeSurface&>(*op.custom_source).premultiplied())
-             inst.xform[1] = 1.0f;
-+    } else if (op.custom_source &&
-+               op.custom_source->kind() == CustomPaintKind::ExternalDawn) {
-+        if (static_cast<const bamboo::gpu::ExternalDawnSurface&>(*op.custom_source).premultiplied())
-+            inst.xform[1] = 1.0f;
-     }
-     if (op.custom_has_xform) {
-         if (project_surface_quad(inst.quad0, inst.quad1, inst.quadw, box, op.custom_xform)) {
-diff --git a/src/render/renderer.hpp b/src/render/renderer.hpp
-index e527e44..728a18f 100644
---- a/src/render/renderer.hpp
-+++ b/src/render/renderer.hpp
-@@ -539,6 +539,8 @@ private:
-         uint64_t native_serial = 0;
-         uint64_t native_shared_serial = 0;
-         uint32_t native_texture_format = 0;
-+        uint64_t external_sig = 0;
-+        bool external_has_rendered = false;
-     };
-     std::unordered_map<std::string, CustomSurfaceTarget> m_custom_targets;
-     // Shared textures accessed by NativeSurface during this frame; end_access()
 diff --git a/src/core/app.cpp b/src/core/app.cpp
 index 40f8605..40f0117 100644
 --- a/src/core/app.cpp
@@ -279,6 +167,15 @@ index 40f8605..40f0117 100644
  int glfw_size_limit(int value) {
      return value > 0 ? value : GLFW_DONT_CARE;
  }
+@@ -4100,7 +4103,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
+         return 1;
+     }
+     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+-    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
++    glfwWindowHint(GLFW_SCALE_TO_MONITOR, options.scale_to_monitor ? GLFW_TRUE : GLFW_FALSE);
+     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+     glfwWindowHint(GLFW_DECORATED, options.native_titlebar ? GLFW_TRUE : GLFW_FALSE);
+     // Build, lay out and present the first frame before the window is mapped.
 @@ -6505,9 +6508,16 @@ int App::run(const WindowOptions& options, const Theme& theme,
              // cadence into ~58.5 fps. Wake slightly early: if nothing happened
              // the next loop iteration consumes the tiny remainder; if input
@@ -322,3 +219,147 @@ index 40f8605..40f0117 100644
  bool App::install_desktop_integration(const desktop::AppIdentity& identity,
                                        std::string* error) {
      const desktop::DesktopInstallResult result =
+diff --git a/src/render/gpu_surfaces.cpp b/src/render/gpu_surfaces.cpp
+index 00135df..feef7d9 100644
+--- a/src/render/gpu_surfaces.cpp
++++ b/src/render/gpu_surfaces.cpp
+@@ -29,6 +29,7 @@
+ #include <bamboo/components/shader_surface/ShaderSurfaceApi.hpp>
+ #include <bamboo/components/scene3d/Scene3DApi.hpp>
+ #include <bamboo/native/NativeSurface.hpp>
++#include <bamboo/gpu/ExternalDawnSurface.hpp>
+ #include <bamboo/gpu/CommandEncoder.hpp>
+ #include <bamboo/gpu/SharedTexture.hpp>
+ #include <bamboo/scene3d/SceneRenderer.hpp>
+@@ -752,6 +753,105 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
+             return;
+         }
+         if (entry.raw_view == nullptr) return;
++    } else if (source->kind() == CustomPaintKind::ExternalDawn) {
++        const auto& ext = static_cast<const bamboo::gpu::ExternalDawnSurface&>(*source);
++        const uint32_t max_dim = m_gpu->limits().max_offscreen_dimension;
++        target_w = std::clamp(uint32_t(std::lround(box.w * scale)), 1u, max_dim);
++        target_h = std::clamp(uint32_t(std::lround(box.h * scale)), 1u, max_dim);
++        const bool with_depth = ext.with_depth();
++        key = "ext:" + std::to_string(op.node_id) + ":" +
++              std::to_string(reinterpret_cast<uintptr_t>(source));
++        auto& entry = m_custom_targets[key];
++        entry.last_used_frame = m_surface_frame;
++        entry_ptr = &entry;
++        bool resized = false;
++        if (!entry.native_target.valid() || entry.native_target.has_depth() != with_depth) {
++            entry.native_target = m_gpu->create_offscreen_target(
++                target_w, target_h, bamboo::gpu::TextureFormat::RGBA8Unorm, with_depth);
++            resized = true;
++        } else if (entry.native_target.width() != target_w ||
++                   entry.native_target.height() != target_h) {
++            if (!m_gpu->resize_offscreen_target(entry.native_target, target_w, target_h)) {
++                entry.native_target = bamboo::gpu::OffscreenTarget{};
++            }
++            resized = true;
++        }
++        if (!entry.native_target.valid()) {
++            entry.failed = true;
++            return;
++        }
++        if (resized || !entry.native_raw_view ||
++            entry.width != target_w || entry.height != target_h) {
++            entry.native_raw_view = gpubridge::view(entry.native_target.color_view());
++            entry.raw_texture = gpubridge::texture(entry.native_target.color_texture());
++            entry.raw_view = entry.native_raw_view;
++            entry.width = target_w;
++            entry.height = target_h;
++            entry.native_texture_format = 0;
++            entry.native_shared.reset();
++            entry.composite_bg = wgpu::BindGroup();
++            entry.composite_bg_generation = 0;
++            entry.external_has_rendered = false;
++            entry.external_next_time = 0.0;
++        }
++        const uint64_t sig = ext.content_signature(op.custom_time);
++        const uint64_t gen = ext.generation();
++        const bool is_animated = ext.animated();
++        const float hz = ext.paint_hz();
++        bool due = !entry.external_has_rendered;
++        if (is_animated && hz > 0.0f) {
++            const double step = 1.0 / double(hz);
++            if (!entry.external_has_rendered || entry.external_gen != gen ||
++                entry.external_next_time <= 0.0 ||
++                op.custom_time >= entry.external_next_time - 0.0002) {
++                due = true;
++                if (entry.external_next_time <= 0.0 ||
++                    (op.custom_time - entry.external_next_time) > step * 4.0) {
++                    entry.external_next_time = op.custom_time + step;
++                } else {
++                    while (entry.external_next_time <= op.custom_time + 0.0002) {
++                        entry.external_next_time += step;
++                    }
++                }
++            }
++            m_next_animation_time = std::min(m_next_animation_time, entry.external_next_time);
++        } else {
++            entry.external_next_time = 0.0;
++            due = !entry.external_has_rendered || entry.external_sig != sig || is_animated;
++        }
++        if (due) {
++            bamboo::gpu::ExternalDawnContext ctx{};
++            ctx.instance = gpubridge::instance(*m_gpu).Get();
++            ctx.device = gpubridge::device(*m_gpu).Get();
++            ctx.queue = gpubridge::queue(*m_gpu).Get();
++            ctx.command_encoder = encoder.Get();
++            ctx.color_view = entry.native_raw_view.Get();
++            ctx.depth_view = with_depth ? gpubridge::view(entry.native_target.depth_view()).Get() : nullptr;
++            ctx.width = target_w;
++            ctx.height = target_h;
++            ctx.device_generation = m_gpu->info().device_generation;
++            ctx.now_seconds = op.custom_time;
++            ctx.has_timestamp_query =
++                bool(gpubridge::device(*m_gpu).HasFeature(wgpu::FeatureName::TimestampQuery));
++            ctx.depth_enabled = with_depth;
++            ctx.adapter_name = m_gpu->info().adapter_name;
++            ctx.backend = m_gpu->info().backend;
++            std::string ext_error;
++            if (ext.record(ctx, &ext_error)) {
++                entry.external_sig = sig;
++                entry.external_gen = gen;
++                entry.external_has_rendered = true;
++                entry.failed = false;
++                entry.logged_error = false;
++            } else {
++                entry.failed = true;
++                if (!entry.logged_error) {
++                    entry.logged_error = true;
++                    BAMBOO_ERROR("external_dawn: %s", ext_error.c_str());
++                }
++            }
++        }
++        if (entry.raw_view == nullptr) return;
+     } else {
+         return;
+     }
+@@ -795,6 +895,10 @@ void Renderer::execute_custom_surface_op(const BlurOp& op, wgpu::CommandEncoder&
+                op.custom_source->kind() == CustomPaintKind::NativeSurface) {
+         if (static_cast<const native::NativeSurface&>(*op.custom_source).premultiplied())
+             inst.xform[1] = 1.0f;
++    } else if (op.custom_source &&
++               op.custom_source->kind() == CustomPaintKind::ExternalDawn) {
++        if (static_cast<const bamboo::gpu::ExternalDawnSurface&>(*op.custom_source).premultiplied())
++            inst.xform[1] = 1.0f;
+     }
+     if (op.custom_has_xform) {
+         if (project_surface_quad(inst.quad0, inst.quad1, inst.quadw, box, op.custom_xform)) {
+diff --git a/src/render/renderer.hpp b/src/render/renderer.hpp
+index e527e44..71666d5 100644
+--- a/src/render/renderer.hpp
++++ b/src/render/renderer.hpp
+@@ -539,6 +539,10 @@ private:
+         uint64_t native_serial = 0;
+         uint64_t native_shared_serial = 0;
+         uint32_t native_texture_format = 0;
++        uint64_t external_sig = 0;
++        uint64_t external_gen = 0;
++        double external_next_time = 0.0;
++        bool external_has_rendered = false;
+     };
+     std::unordered_map<std::string, CustomSurfaceTarget> m_custom_targets;
+     // Shared textures accessed by NativeSurface during this frame; end_access()

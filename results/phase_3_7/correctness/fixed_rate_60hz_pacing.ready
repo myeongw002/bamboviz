@@ -1,0 +1,12 @@
+status=READY
+mode=Fixed-rate
+data_source=ROS2
+elapsed_ms=237.443
+points=1000000
+viewport=867x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=/p37_val_fixed_rate_60hz_pacing
+fixed_frame=map
+epoch=3
+seq=2

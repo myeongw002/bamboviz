@@ -17,12 +17,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <string>
 #include <thread>
 #include <vector>
@@ -66,6 +68,84 @@ struct StartupMilestones {
     double t_app_enter_ms = 0.0;
     double t_first_frame_ms = 0.0;
     double t_first_valid_cloud_ms = -1.0;
+};
+
+struct BoundedSamples {
+    static constexpr size_t kCap = 4096;
+    std::vector<double> vals{};
+    size_t write_idx = 0;
+    uint64_t total_count = 0;
+    double max_val = 0.0;
+
+    void push(double v) {
+        if (v < 0.0 || !std::isfinite(v)) return;
+        if (vals.size() < kCap) {
+            vals.push_back(v);
+        } else {
+            vals[write_idx] = v;
+            write_idx = (write_idx + 1) % kCap;
+        }
+        ++total_count;
+        if (v > max_val) max_val = v;
+    }
+
+    struct Summary {
+        uint64_t count = 0;
+        double mean = 0.0;
+        double median = 0.0;
+        double p95 = 0.0;
+        double p99 = 0.0;
+        double max = 0.0;
+    };
+
+    Summary summarize() const {
+        Summary s{};
+        if (vals.empty()) return s;
+        std::vector<double> sorted = vals;
+        std::sort(sorted.begin(), sorted.end());
+        s.count = total_count;
+        const double sum = std::accumulate(sorted.begin(), sorted.end(), 0.0);
+        s.mean = sum / double(sorted.size());
+        auto pct = [&](double p) {
+            const size_t idx = std::min<size_t>(
+                sorted.size() - 1,
+                static_cast<size_t>(std::floor(p * double(sorted.size() - 1))));
+            return sorted[idx];
+        };
+        s.median = pct(0.50);
+        s.p95 = pct(0.95);
+        s.p99 = pct(0.99);
+        s.max = max_val;
+        return s;
+    }
+};
+
+struct LatencyTracker {
+    BoundedSamples cb_to_proc_ms{};
+    BoundedSamples cb_to_upload_ms{};
+    BoundedSamples cb_to_encode_ms{};
+    BoundedSamples cb_to_submit_ms{};
+    BoundedSamples cb_to_gpu_done_ms{};
+    BoundedSamples wakeup_ms{};
+    BoundedSamples inter_submit_ms{};
+};
+
+struct GpuDoneShared {
+    std::atomic<bool> alive{true};
+    std::atomic<uint64_t> completed{0};
+    std::atomic<uint64_t> in_flight{0};
+    std::mutex* lat_mtx = nullptr;
+    LatencyTracker* lat = nullptr;
+};
+
+struct PendingSubmitSlot {
+    bool has_new_encode = false;
+    uint64_t upload_gen = 0;
+    uint64_t seq = 0;
+    uint64_t epoch = 0;
+    uint32_t points = 0;
+    std::chrono::steady_clock::time_point cb_tp{};
+    bool has_cb_tp = false;
 };
 
 struct AppState {
@@ -117,14 +197,30 @@ struct AppState {
     double last_ui_refresh_s = 0.0;
     std::atomic<uint64_t> rendered_frames{0};
     std::atomic<uint64_t> gpu_committed_count{0};
+    std::atomic<uint64_t> unique_encoded_count{0};
     std::atomic<uint64_t> unique_submitted_count{0};
     std::atomic<uint64_t> ros_upload_attempts{0};
     std::atomic<uint64_t> ros_upload_success{0};
     std::atomic<uint64_t> ros_upload_skipped{0};
+    uint64_t last_encoded_upload_gen = 0;
     uint64_t last_submitted_upload_gen = 0;
     std::atomic<uint32_t> active_points{0};
     std::atomic<bool> stats_dirty{false};
     std::mutex stats_mtx{};
+    std::mutex lat_mtx{};
+    LatencyTracker latency{};
+    std::shared_ptr<GpuDoneShared> gpu_done = std::make_shared<GpuDoneShared>();
+    std::mutex submit_mtx{};
+    PendingSubmitSlot pending_submit{};
+    wgpu::Queue cached_queue{};
+    bool has_cached_queue = false;
+    std::chrono::steady_clock::time_point last_submit_tp{};
+    bool has_last_submit_tp = false;
+    std::atomic<int64_t> last_wakeup_ns{0};
+    std::chrono::steady_clock::time_point last_ros_cb_tp{};
+    bool has_last_ros_cb_tp = false;
+    uint64_t last_ros_cb_seq = 0;
+    uint64_t last_ros_cb_epoch = 0;
     std::string adapter_name = "Detecting...";
     std::string backend_name = "Vulkan";
     std::string path_name = "Synthetic";
@@ -175,7 +271,16 @@ struct AppState {
     bool bench_active = false;
     std::string bench_csv{};
     std::string stats_log_path{};
+    std::string latency_log_path{};
     std::string startup_log_path{};
+    std::string ready_file_path{};
+    std::atomic<bool> ready_written{false};
+    std::atomic<bool> visual_beacon{false};
+    std::atomic<bool> retry_stop{false};
+    std::atomic<bool> retry_pending{false};
+    std::mutex retry_mtx{};
+    std::condition_variable retry_cv{};
+    std::thread retry_thread{};
     double stats_interval_s = 5.0;
     double max_runtime_s = 0.0;
     double last_stats_log_s = 0.0;
@@ -266,6 +371,51 @@ void write_startup_csv(const std::string& path, const AppState& s) {
     out.flush();
 }
 
+void write_ready_file_atomic(const AppState& s, uint32_t points, uint64_t epoch, uint64_t seq) {
+    if (s.ready_file_path.empty()) return;
+    const std::string tmp = s.ready_file_path + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out.is_open()) return;
+    const double elapsed_ms = ms_since(s.start_tp);
+    out << "status=READY\n"
+        << "mode=" << (s.event_driven ? "Event-driven" : "Fixed-rate") << "\n"
+        << "data_source=" << (s.data_source == DataSourceMode::Ros2 ? "ROS2" : "Synthetic") << "\n"
+        << "elapsed_ms=" << elapsed_ms << "\n"
+        << "points=" << points << "\n"
+        << "viewport=" << s.vp_width << "x" << s.vp_height << "\n"
+        << "adapter=" << s.adapter_name << "\n"
+        << "backend=" << s.backend_name << "\n"
+        << "topic=" << s.active_topic << "\n"
+        << "fixed_frame=" << s.fixed_frame << "\n"
+        << "epoch=" << epoch << "\n"
+        << "seq=" << seq << "\n";
+    out.flush();
+    out.close();
+    std::rename(tmp.c_str(), s.ready_file_path.c_str());
+}
+
+void write_latency_csv(AppState& s) {
+    if (s.latency_log_path.empty()) return;
+    std::lock_guard<std::mutex> lock(s.lat_mtx);
+    std::ofstream out(s.latency_log_path, std::ios::trunc);
+    if (!out.is_open()) return;
+    out << "metric,clock_domain,count,mean_ms,median_ms,p95_ms,p99_ms,max_ms\n";
+    auto dump = [&](const char* name, const char* dom, const BoundedSamples& bs) {
+        const auto sum = bs.summarize();
+        out << name << "," << dom << "," << sum.count << ","
+            << sum.mean << "," << sum.median << "," << sum.p95 << ","
+            << sum.p99 << "," << sum.max << "\n";
+    };
+    dump("cb_to_proc_ms", "steady_clock", s.latency.cb_to_proc_ms);
+    dump("cb_to_upload_ms", "steady_clock", s.latency.cb_to_upload_ms);
+    dump("cb_to_encode_ms", "steady_clock", s.latency.cb_to_encode_ms);
+    dump("cb_to_submit_ms", "steady_clock", s.latency.cb_to_submit_ms);
+    dump("cb_to_gpu_done_ms", "steady_clock_allow_process_events", s.latency.cb_to_gpu_done_ms);
+    dump("wakeup_ms", "steady_clock", s.latency.wakeup_ms);
+    dump("inter_submit_ms", "steady_clock", s.latency.inter_submit_ms);
+    out.flush();
+}
+
 void emit_stats_row(AppState& s, double elapsed_s) {
     std::lock_guard<std::mutex> lock(s.stats_mtx);
     if (!s.stats_log.is_open()) return;
@@ -285,11 +435,15 @@ void emit_stats_row(AppState& s, double elapsed_s) {
     ep_disc = rs.epoch_discarded_count;
 #endif
     s.stats_log << elapsed_s << "," << s.rendered_frames.load() << ","
-                << s.gpu_committed_count.load() << "," << s.unique_submitted_count.load() << ","
+                << s.gpu_committed_count.load() << ","
+                << s.unique_encoded_count.load() << ","
+                << s.unique_submitted_count.load() << ","
+                << s.gpu_done->completed.load(std::memory_order_relaxed) << ","
                 << s.ros_upload_attempts.load() << "," << s.ros_upload_success.load() << ","
                 << s.ros_upload_skipped.load() << ","
                 << s.renderer.busy_skipped_uploads() << "," << s.renderer.allocation_failures() << ","
                 << s.renderer.active_gpu_buffer_count() << "," << s.renderer.pending_gpu_callback_count() << ","
+                << s.renderer.validation_error_count() << ","
                 << s.active_points.load() << "," << s.vp_width << "x" << s.vp_height << ","
                 << s.last_fps << "," << s.last_frame_ms << "," << s.last_encode_ms << "," << s.last_upload_ms << ","
                 << sys.ram_rss_mb << "," << sys.ram_pss_mb << ","
@@ -381,6 +535,9 @@ int main(int argc, char** argv) {
             ++i;
 #endif
         } else if (arg == "--stats-log" && i + 1 < argc) state->stats_log_path = argv[++i];
+        else if (arg == "--latency-log" && i + 1 < argc) state->latency_log_path = argv[++i];
+        else if (arg == "--ready-file" && i + 1 < argc) state->ready_file_path = argv[++i];
+        else if (arg == "--visual-beacon") state->visual_beacon.store(true, std::memory_order_relaxed);
         else if (arg == "--stats-interval" && i + 1 < argc) state->stats_interval_s = std::max(0.5, std::stod(argv[++i]));
         else if (arg == "--startup-log" && i + 1 < argc) state->startup_log_path = argv[++i];
         else if (arg == "--max-runtime" && i + 1 < argc) state->max_runtime_s = std::stod(argv[++i]);
@@ -398,11 +555,14 @@ int main(int argc, char** argv) {
         state->continuous_orbit = true;
     }
 
+    state->gpu_done->lat = &state->latency;
+    state->gpu_done->lat_mtx = &state->lat_mtx;
+
     if (!state->stats_log_path.empty()) {
         state->stats_log.open(state->stats_log_path);
-        state->stats_log << "elapsed_s,rendered_frames,gpu_committed,unique_submitted,"
+        state->stats_log << "elapsed_s,rendered_frames,gpu_committed,unique_encoded,unique_submitted,gpu_completed,"
                             "upload_attempts,upload_success,upload_skipped,"
-                            "busy_skips,alloc_failures,active_gpu_buffers,pending_callbacks,points,viewport,"
+                            "busy_skips,alloc_failures,active_gpu_buffers,pending_callbacks,validation_errors,points,viewport,"
                             "fps,frame_ms,encode_ms,upload_ms,ram_rss_mb,ram_pss_mb,"
                             "rx_count,raw_replaced,parse_completed,invalid_count,"
                             "tf_exact,tf_fallback,tf_rejected,snap_replaced,epoch_discarded,tf_stale\n";
@@ -416,9 +576,16 @@ int main(int argc, char** argv) {
         if (state->ros.init("bamboviz_app", &rerr)) {
             state->ros.set_fixed_frame(state->fixed_frame);
             state->ros.set_transform_policy(state->tf_policy, 10);
-            state->ros.set_on_snapshot_callback([surf = state->surface]() {
-                surf->invalidate();
-                gpu::ExternalDawnSurface::wake_main_loop();
+            state->ros.set_on_snapshot_callback([state, surf = state->surface]() {
+                const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                state->last_wakeup_ns.store(now_ns, std::memory_order_release);
+                // Only wake immediately in Event-driven mode; Fixed-rate mode picks up
+                // the latest snapshot on its strict paint_hz tick without extra frames.
+                if (state->event_driven) {
+                    surf->invalidate();
+                    gpu::ExternalDawnSurface::wake_main_loop();
+                }
             });
             if (!state->ros_cli_topic.empty()) {
                 state->ros.subscribe_pointcloud(state->ros_cli_topic, state->qos_preset, 5, &rerr);
@@ -450,9 +617,34 @@ int main(int argc, char** argv) {
                 }
                 if (g_stop_requested.load(std::memory_order_acquire) ||
                     (state->max_runtime_s > 0.0 && elapsed >= state->max_runtime_s)) {
+                    state->gpu_done->alive.store(false, std::memory_order_release);
                     emit_stats_row(*state, elapsed);
+                    write_latency_csv(*state);
                     std::fflush(stdout);
                     std::_Exit(0);
+                }
+            }
+        });
+    }
+
+    // Event-driven deferred retry thread: sleeps on CV (0% CPU when healthy),
+    // wakes 5 ms after a busy-upload skip so no valid snapshot stalls permanently.
+    if (state->event_driven && state->data_source == DataSourceMode::Ros2) {
+        state->retry_thread = std::thread([state]() {
+            while (!state->retry_stop.load(std::memory_order_acquire)) {
+                {
+                    std::unique_lock<std::mutex> lk(state->retry_mtx);
+                    state->retry_cv.wait(lk, [&]() {
+                        return state->retry_stop.load(std::memory_order_acquire) ||
+                               state->retry_pending.load(std::memory_order_acquire);
+                    });
+                }
+                if (state->retry_stop.load(std::memory_order_acquire)) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                if (state->retry_stop.load(std::memory_order_acquire)) break;
+                if (state->retry_pending.exchange(false, std::memory_order_acq_rel)) {
+                    state->surface->invalidate();
+                    gpu::ExternalDawnSurface::wake_main_loop();
                 }
             }
         });
@@ -473,13 +665,88 @@ int main(int argc, char** argv) {
     state->surface->set_animated(anim_init);
     state->surface->set_paint_hz(anim_init ? state->render_hz : 0.0f);
 
+    state->surface->set_post_submit_callback([state](double) {
+        // Fired by BamboUI immediately AFTER m_queue.Submit(1, &commands) returns!
+        const auto submit_tp = std::chrono::steady_clock::now();
+        PendingSubmitSlot slot{};
+        {
+            std::lock_guard<std::mutex> lk(state->submit_mtx);
+            slot = state->pending_submit;
+            state->pending_submit = PendingSubmitSlot{};
+        }
+
+        if (slot.has_new_encode && state->data_source == DataSourceMode::Ros2) {
+            if (slot.upload_gen > 0 && slot.upload_gen != state->last_submitted_upload_gen) {
+                state->last_submitted_upload_gen = slot.upload_gen;
+                ++state->unique_submitted_count;
+                {
+                    std::lock_guard<std::mutex> lk(state->lat_mtx);
+                    if (slot.has_cb_tp) {
+                        const double cb_sub = std::chrono::duration<double, std::milli>(submit_tp - slot.cb_tp).count();
+                        state->latency.cb_to_submit_ms.push(cb_sub);
+                    }
+                    if (state->has_last_submit_tp) {
+                        const double gap = std::chrono::duration<double, std::milli>(submit_tp - state->last_submit_tp).count();
+                        state->latency.inter_submit_ms.push(gap);
+                    }
+                    state->last_submit_tp = submit_tp;
+                    state->has_last_submit_tp = true;
+                }
+                if (state->has_cached_queue && state->cached_queue) {
+                    auto done = state->gpu_done;
+                    const bool has_cb = slot.has_cb_tp;
+                    const auto cb_tp = slot.cb_tp;
+                    done->in_flight.fetch_add(1, std::memory_order_relaxed);
+                    state->cached_queue.OnSubmittedWorkDone(
+                        wgpu::CallbackMode::AllowProcessEvents,
+                        [done, has_cb, cb_tp](wgpu::QueueWorkDoneStatus status, wgpu::StringView) {
+                            done->in_flight.fetch_sub(1, std::memory_order_relaxed);
+                            if (status == wgpu::QueueWorkDoneStatus::Success) {
+                                done->completed.fetch_add(1, std::memory_order_relaxed);
+                                if (has_cb && done->alive.load(std::memory_order_acquire) &&
+                                    done->lat_mtx && done->lat) {
+                                    const double cb_done = std::chrono::duration<double, std::milli>(
+                                        std::chrono::steady_clock::now() - cb_tp).count();
+                                    std::lock_guard<std::mutex> lk(*done->lat_mtx);
+                                    done->lat->cb_to_gpu_done_ms.push(cb_done);
+                                }
+                            }
+                        });
+                }
+            }
+        }
+
+        if (!state->ready_written.load(std::memory_order_relaxed) && !state->ready_file_path.empty()) {
+            const bool ready_now = (state->data_source == DataSourceMode::Ros2)
+                ? (state->active_points.load() > 0 && state->unique_submitted_count.load() > 0)
+                : (state->rendered_frames.load() > 0);
+            if (ready_now && !state->ready_written.exchange(true, std::memory_order_acq_rel)) {
+                write_ready_file_atomic(*state, state->active_points.load(),
+                                        slot.epoch, slot.seq);
+            }
+        }
+    });
+
     state->surface->set_shutdown_callback([state]() {
+        state->gpu_done->alive.store(false, std::memory_order_release);
+        state->cached_queue = nullptr;
+        state->has_cached_queue = false;
         state->renderer.shutdown();
     });
 
     state->surface->set_record_callback(
         [state](const gpu::ExternalDawnContext& ctx, std::string* error) -> bool {
             const auto t_now = std::chrono::steady_clock::now();
+            const int64_t wk_ns = state->last_wakeup_ns.exchange(0, std::memory_order_acq_rel);
+            if (wk_ns > 0) {
+                const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    t_now.time_since_epoch()).count();
+                const double wk_ms = double(now_ns - wk_ns) * 1e-6;
+                if (wk_ms >= 0.0 && wk_ms < 60000.0) {
+                    std::lock_guard<std::mutex> lk(state->lat_mtx);
+                    state->latency.wakeup_ms.push(wk_ms);
+                }
+            }
             if (state->rendered_frames.load() > 0) {
                 state->last_frame_ms =
                     std::chrono::duration<double, std::milli>(t_now - state->last_render_tp).count();
@@ -492,6 +759,8 @@ int main(int argc, char** argv) {
             wgpu::Instance inst(static_cast<WGPUInstance>(ctx.instance));
             wgpu::Device dev(static_cast<WGPUDevice>(ctx.device));
             wgpu::Queue q(static_cast<WGPUQueue>(ctx.queue));
+            state->cached_queue = q;
+            state->has_cached_queue = static_cast<bool>(q);
             wgpu::CommandEncoder enc(static_cast<WGPUCommandEncoder>(ctx.command_encoder));
             wgpu::TextureView color_view(static_cast<WGPUTextureView>(ctx.color_view));
             wgpu::TextureView depth_view(static_cast<WGPUTextureView>(ctx.depth_view));
@@ -540,19 +809,44 @@ int main(int argc, char** argv) {
                     cand.valid = true;
 
                     ++state->ros_upload_attempts;
+                    const uint64_t prev_busy = state->renderer.busy_skipped_uploads();
+                    bool alloc_failed = false;
                     const bool ok_commit = state->renderer.commit_point_cloud(
-                        snap->gpu_bytes, cand, state->settings.buffer_strategy, &uploaded);
+                        snap->gpu_bytes, cand, state->settings.buffer_strategy, &uploaded, &alloc_failed);
+                    const auto t_upload_done = std::chrono::steady_clock::now();
                     if (ok_commit && uploaded) {
                         // Advance last_ros_seq ONLY after atomic GPU commit succeeds!
                         state->last_ros_seq = snap->sequence_id;
+                        state->last_ros_cb_tp = snap->callback_tp;
+                        state->has_last_ros_cb_tp = true;
+                        state->last_ros_cb_seq = snap->sequence_id;
+                        state->last_ros_cb_epoch = snap->subscription_epoch;
                         ++state->ros_upload_success;
                         ++state->gpu_committed_count;
                         state->active_points = state->renderer.point_count();
                         state->path_name = bamboviz::ros2::to_string(snap->path);
                         state->tf_status = snap->tf_status;
+                        if (state->visual_beacon.load(std::memory_order_relaxed)) {
+                            state->settings.clear_color_dark = ((snap->sequence_id & 1u) == 0u);
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(state->lat_mtx);
+                            const double cb_proc = std::chrono::duration<double, std::milli>(
+                                snap->proc_start_tp - snap->callback_tp).count();
+                            const double cb_up = std::chrono::duration<double, std::milli>(
+                                t_upload_done - snap->callback_tp).count();
+                            state->latency.cb_to_proc_ms.push(cb_proc);
+                            state->latency.cb_to_upload_ms.push(cb_up);
+                        }
                         state->stats_dirty.store(true, std::memory_order_relaxed);
                     } else {
                         ++state->ros_upload_skipped;
+                        if (state->event_driven && !alloc_failed &&
+                            snap->layout.point_count > 0 &&
+                            state->renderer.busy_skipped_uploads() > prev_busy) {
+                            state->retry_pending.store(true, std::memory_order_release);
+                            state->retry_cv.notify_one();
+                        }
                     }
                 }
                 const auto rs = state->ros.stats();
@@ -580,9 +874,24 @@ int main(int argc, char** argv) {
                                                    &fs, false);
             if (ok && state->data_source == DataSourceMode::Ros2) {
                 const uint64_t gen = state->renderer.active_cloud_state().upload_generation;
-                if (gen > 0 && gen != state->last_submitted_upload_gen) {
-                    state->last_submitted_upload_gen = gen;
-                    ++state->unique_submitted_count;
+                if (gen > 0 && gen != state->last_encoded_upload_gen) {
+                    const auto t_enc_done = std::chrono::steady_clock::now();
+                    state->last_encoded_upload_gen = gen;
+                    ++state->unique_encoded_count;
+                    if (state->has_last_ros_cb_tp) {
+                        std::lock_guard<std::mutex> lk(state->lat_mtx);
+                        const double cb_enc = std::chrono::duration<double, std::milli>(
+                            t_enc_done - state->last_ros_cb_tp).count();
+                        state->latency.cb_to_encode_ms.push(cb_enc);
+                    }
+                    std::lock_guard<std::mutex> lk(state->submit_mtx);
+                    state->pending_submit.has_new_encode = true;
+                    state->pending_submit.upload_gen = gen;
+                    state->pending_submit.seq = state->last_ros_cb_seq;
+                    state->pending_submit.epoch = state->last_ros_cb_epoch;
+                    state->pending_submit.points = state->active_points.load();
+                    state->pending_submit.cb_tp = state->last_ros_cb_tp;
+                    state->pending_submit.has_cb_tp = state->has_last_ros_cb_tp;
                 }
             }
             state->last_encode_ms = fs.encode_cpu_ms;
@@ -630,15 +939,19 @@ int main(int argc, char** argv) {
             }
 
             if (g_stop_requested.load(std::memory_order_acquire)) {
+                state->gpu_done->alive.store(false, std::memory_order_release);
                 const double elapsed_sig = std::chrono::duration<double>(t_now - state->start_tp).count();
                 emit_stats_row(*state, elapsed_sig);
+                write_latency_csv(*state);
                 std::fflush(stdout);
                 std::_Exit(0);
             }
             if (state->max_runtime_s > 0.0) {
                 const double elapsed_run_s = std::chrono::duration<double>(t_now - state->start_tp).count();
                 if (elapsed_run_s >= state->max_runtime_s) {
+                    state->gpu_done->alive.store(false, std::memory_order_release);
                     emit_stats_row(*state, elapsed_run_s);
+                    write_latency_csv(*state);
                     std::fflush(stdout);
                     std::_Exit(0);
                 }
@@ -1209,13 +1522,23 @@ int main(int argc, char** argv) {
         return root;
     });
     state->trigger_ui_repaint = {};
+    state->gpu_done->alive.store(false, std::memory_order_release);
+    state->retry_stop.store(true, std::memory_order_release);
+    state->retry_cv.notify_all();
+    if (state->retry_thread.joinable()) state->retry_thread.join();
     state->watchdog_stop.store(true, std::memory_order_release);
     if (state->watchdog_thread.joinable()) state->watchdog_thread.join();
+    write_latency_csv(*state);
 
 #ifdef BAMBOVIZ_HAS_ROS2
     state->ros.set_on_snapshot_callback({});
     state->ros.shutdown();
 #endif
+    state->surface->set_post_submit_callback({});
+    state->surface->set_record_callback({});
+    state->surface->set_shutdown_callback({});
+    state->cached_queue = nullptr;
+    state->has_cached_queue = false;
     state->renderer.shutdown();
     return rc;
 }

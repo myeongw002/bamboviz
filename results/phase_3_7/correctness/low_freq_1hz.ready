@@ -1,0 +1,12 @@
+status=READY
+mode=Event-driven
+data_source=ROS2
+elapsed_ms=225.321
+points=500000
+viewport=867x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=/p37_val_low_freq_1hz
+fixed_frame=map
+epoch=3
+seq=1

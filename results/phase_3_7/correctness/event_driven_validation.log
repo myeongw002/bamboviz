@@ -1,0 +1,20 @@
+=== Running fixed_rate_60hz_pacing ===
+  -> CHECK | fps=64.7 df=647 cpu=23.0% rx=124 comm=122 enc=122 sub=122 done=122 tf_rej=2 wk=9.82ms cb2sub=12.57/18.69ms 
+=== Running idle_30s_then_first ===
+  -> FAIL | fps=0.0 df=0 cpu=1.33% rx=0 comm=0 enc=0 sub=0 done=0 tf_rej=0 wk=ms cb2sub=/ms No ready file after 30s idle -> 1st message!
+=== Running static_single_msg ===
+  -> PASS | fps=0.0 df=0 cpu=1.4% rx=1 comm=1 enc=1 sub=1 done=0 tf_rej=0 wk=29.84ms cb2sub=40.07/40.07ms 
+=== Running low_freq_1hz ===
+  -> PASS | fps=1.1 df=11 cpu=2.2% rx=13 comm=13 enc=13 sub=13 done=12 tf_rej=0 wk=0.89ms cb2sub=2.38/13.28ms 
+=== Running typical_10hz ===
+  -> PASS | fps=10.9 df=109 cpu=10.9% rx=125 comm=123 enc=123 sub=122 done=122 tf_rej=2 wk=8.13ms cb2sub=11.07/16.91ms 
+=== Running high_freq_30hz ===
+  -> PASS | fps=32.6 df=326 cpu=23.4% rx=371 comm=365 enc=365 sub=364 done=364 tf_rej=5 wk=0.87ms cb2sub=2.89/16.57ms 
+=== Running burst_20msgs ===
+  -> PASS | fps=0.0 df=0 cpu=0.0% rx=14 comm=14 enc=14 sub=14 done=13 tf_rej=0 wk=0.68ms cb2sub=1.43/8.05ms 
+=== Running pub_stop_restart ===
+  -> PASS | fps=7.62 df=116 cpu=5.52% rx=130 comm=128 enc=128 sub=127 done=127 tf_rej=2 wk=0.99ms cb2sub=2.60/14.81ms 
+=== Running cam_orbit_plus_10hz ===
+  -> PASS | fps=65.6 df=656 cpu=25.9% rx=124 comm=122 enc=122 sub=122 done=122 tf_rej=2 wk=3.23ms cb2sub=5.74/12.31ms 
+
+=== Summary: 7/9 PASS ===

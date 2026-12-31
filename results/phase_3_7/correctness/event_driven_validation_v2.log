@@ -1,0 +1,20 @@
+=== Running fixed_rate_60hz_pacing ===
+  -> PASS | fps=59.34 df=645 cpu=21.5% rx=123 comm=122 enc=122 sub=122 done=122 tf_rej=0 wk=10.79ms cb2sub=13.53/22.79ms 
+=== Running idle_30s_then_first ===
+  -> PASS | fps=0.0 df=0 cpu=1.3% rx=1 comm=1 enc=1 sub=1 done=0 tf_rej=0 wk=0.82ms cb2sub=6.55/6.55ms post_30s_idle_ready_ms=200.9 (includes pub spawn)
+=== Running static_single_msg ===
+  -> PASS | fps=0.0 df=0 cpu=1.4% rx=1 comm=1 enc=1 sub=1 done=0 tf_rej=0 wk=72.95ms cb2sub=83.05/83.05ms 
+=== Running low_freq_1hz ===
+  -> PASS | fps=1.01 df=11 cpu=2.1% rx=13 comm=13 enc=13 sub=13 done=12 tf_rej=0 wk=0.93ms cb2sub=2.52/13.75ms 
+=== Running typical_10hz ===
+  -> PASS | fps=10.03 df=109 cpu=10.6% rx=125 comm=123 enc=123 sub=122 done=122 tf_rej=2 wk=4.54ms cb2sub=7.35/17.00ms 
+=== Running high_freq_30hz ===
+  -> PASS | fps=29.96 df=326 cpu=22.9% rx=371 comm=366 enc=366 sub=365 done=365 tf_rej=2 wk=0.85ms cb2sub=2.78/14.76ms 
+=== Running burst_20msgs ===
+  -> PASS | fps=0.0 df=0 cpu=0.0% rx=15 comm=11 enc=11 sub=11 done=10 tf_rej=0 wk=0.62ms cb2sub=1.60/7.45ms 
+=== Running pub_stop_restart ===
+  -> PASS | fps=7.06 df=115 cpu=5.41% rx=129 comm=128 enc=128 sub=127 done=127 tf_rej=0 wk=1.06ms cb2sub=2.76/14.35ms 
+=== Running cam_orbit_plus_10hz ===
+  -> PASS | fps=62.04 df=674 cpu=21.8% rx=124 comm=122 enc=122 sub=122 done=122 tf_rej=2 wk=3.24ms cb2sub=5.78/14.69ms 
+
+=== Summary: 9/9 PASS ===
