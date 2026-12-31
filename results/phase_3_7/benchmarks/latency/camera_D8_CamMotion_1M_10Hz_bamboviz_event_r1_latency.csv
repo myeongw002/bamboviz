@@ -1,0 +1,8 @@
+metric,clock_domain,count,mean_ms,median_ms,p95_ms,p99_ms,max_ms
+cb_to_proc_ms,steady_clock,358,0.0166471,0.014768,0.032481,0.036599,0.040657
+cb_to_upload_ms,steady_clock,358,6.90603,6.50631,13.8396,15.7139,17.7634
+cb_to_encode_ms,steady_clock,358,6.96986,6.56607,13.9145,15.788,17.8198
+cb_to_submit_ms,steady_clock,357,7.14959,6.73006,14.0963,15.9852,17.9642
+cb_to_gpu_done_ms,steady_clock_allow_process_events,357,14.0997,13.7673,16.7063,29.5936,32.6494
+wakeup_ms,steady_clock,358,4.60986,3.98527,11.3203,13.0426,15.3143
+inter_submit_ms,steady_clock,356,99.9975,99.6699,104.592,106.559,117.63

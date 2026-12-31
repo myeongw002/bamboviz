@@ -1,0 +1,32 @@
+  [RETRY 1] S1_Static_5M bamboviz_fixed r1: TIMEOUT (ready_file_timeout)
+  [RETRY 2] S1_Static_5M bamboviz_fixed r1: TIMEOUT (ready_file_timeout)
+  [RETRY 3] S1_Static_5M bamboviz_fixed r1: TIMEOUT (ready_file_timeout)
+[1/20] S1_Static_5M bamboviz_fixed r1: TIMEOUT | cpu=% rss=MiB fps= rx= sub= tf_rej= cb2sub=ms
+  [RETRY 1] S1_Static_5M bamboviz_event r1: TIMEOUT (ready_file_timeout)
+  [RETRY 2] S1_Static_5M bamboviz_event r1: TIMEOUT (ready_file_timeout)
+  [RETRY 3] S1_Static_5M bamboviz_event r1: TIMEOUT (ready_file_timeout)
+[2/20] S1_Static_5M bamboviz_event r1: TIMEOUT | cpu=% rss=MiB fps= rx= sub= tf_rej= cb2sub=ms
+[3/20] S1_Static_5M bamboviz_event r2: VALID | cpu=1.53% rss=616.1MiB fps=0.0 rx=0 sub=0 tf_rej=0 cb2sub=25.180ms
+  [RETRY 1] S1_Static_5M bamboviz_fixed r2: TIMEOUT (ready_file_timeout)
+  [RETRY 2] S1_Static_5M bamboviz_fixed r2: TIMEOUT (ready_file_timeout)
+[4/20] S1_Static_5M bamboviz_fixed r2: VALID | cpu=16.83% rss=622.0MiB fps=59.84 rx=0 sub=0 tf_rej=0 cb2sub=36.514ms
+[5/20] S1_Static_5M bamboviz_fixed r3: VALID | cpu=16.5% rss=622.4MiB fps=59.83 rx=0 sub=0 tf_rej=0 cb2sub=32.665ms
+  [RETRY 1] S1_Static_5M bamboviz_event r3: TIMEOUT (ready_file_timeout)
+[6/20] S1_Static_5M bamboviz_event r3: VALID | cpu=1.77% rss=616.6MiB fps=0.0 rx=0 sub=0 tf_rej=0 cb2sub=27.684ms
+[7/20] S1_Static_5M bamboviz_event r4: VALID | cpu=1.87% rss=616.1MiB fps=0.0 rx=0 sub=0 tf_rej=0 cb2sub=24.393ms
+  [RETRY 1] S1_Static_5M bamboviz_fixed r4: TIMEOUT (ready_file_timeout)
+[8/20] S1_Static_5M bamboviz_fixed r4: VALID | cpu=15.6% rss=619.7MiB fps=59.74 rx=0 sub=0 tf_rej=0 cb2sub=51.356ms
+  [RETRY 1] S1_Static_5M bamboviz_fixed r5: TIMEOUT (ready_file_timeout)
+[9/20] S1_Static_5M bamboviz_fixed r5: VALID | cpu=15.73% rss=621.8MiB fps=59.99 rx=0 sub=0 tf_rej=0 cb2sub=28.678ms
+[10/20] S1_Static_5M bamboviz_event r5: VALID | cpu=1.77% rss=616.6MiB fps=0.0 rx=0 sub=0 tf_rej=0 cb2sub=24.559ms
+[11/20] S2_Dyn_2M_30Hz bamboviz_fixed r1: VALID_WITH_DROPS | cpu=54.13% rss=498.4MiB fps=57.65 rx=927 sub=878 tf_rej=0 cb2sub=13.736ms
+[12/20] S2_Dyn_2M_30Hz bamboviz_event r1: VALID_WITH_DROPS | cpu=35.73% rss=498.4MiB fps=29.96 rx=927 sub=926 tf_rej=0 cb2sub=3.817ms
+[13/20] S2_Dyn_2M_30Hz bamboviz_event r2: VALID_WITH_DROPS | cpu=46.07% rss=529.0MiB fps=29.93 rx=927 sub=925 tf_rej=0 cb2sub=4.777ms
+[14/20] S2_Dyn_2M_30Hz bamboviz_fixed r2: VALID_WITH_DROPS | cpu=45.1% rss=498.0MiB fps=56.64 rx=908 sub=869 tf_rej=0 cb2sub=14.614ms
+[15/20] S2_Dyn_2M_30Hz bamboviz_fixed r3: VALID_WITH_DROPS | cpu=45.5% rss=498.5MiB fps=57.98 rx=909 sub=892 tf_rej=0 cb2sub=10.450ms
+[16/20] S2_Dyn_2M_30Hz bamboviz_event r3: VALID | cpu=36.4% rss=497.9MiB fps=30.0 rx=909 sub=909 tf_rej=0 cb2sub=3.820ms
+[17/20] S2_Dyn_2M_30Hz bamboviz_event r4: VALID | cpu=36.03% rss=498.5MiB fps=29.96 rx=909 sub=908 tf_rej=0 cb2sub=3.823ms
+[18/20] S2_Dyn_2M_30Hz bamboviz_fixed r4: VALID_WITH_DROPS | cpu=43.73% rss=498.5MiB fps=58.62 rx=909 sub=906 tf_rej=0 cb2sub=7.746ms
+[19/20] S2_Dyn_2M_30Hz bamboviz_fixed r5: VALID_WITH_DROPS | cpu=54.1% rss=528.4MiB fps=58.28 rx=928 sub=910 tf_rej=0 cb2sub=9.120ms
+[20/20] S2_Dyn_2M_30Hz bamboviz_event r5: VALID | cpu=35.7% rss=529.0MiB fps=30.0 rx=910 sub=910 tf_rej=0 cb2sub=3.755ms
+=== Suite stress finished (20/20) -> /home/myungw00/PROJECT/bamboviz/results/phase_3_7/benchmarks/stress_benchmark.csv ===

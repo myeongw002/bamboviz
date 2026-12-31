@@ -1,0 +1,21 @@
+[1/20] D7_CamMotion_1M_Static bamboviz_fixed r1: VALID | cpu=15.87% rss=254.1MiB fps=59.34 rx=0 sub=0 tf_rej=0 cb2sub=24.513ms
+[2/20] D7_CamMotion_1M_Static bamboviz_event r1: VALID | cpu=15.5% rss=253.9MiB fps=59.91 rx=0 sub=0 tf_rej=0 cb2sub=16.697ms
+[3/20] D7_CamMotion_1M_Static bamboviz_event r2: VALID | cpu=16.03% rss=253.5MiB fps=59.89 rx=0 sub=0 tf_rej=0 cb2sub=6.927ms
+[4/20] D7_CamMotion_1M_Static bamboviz_fixed r2: VALID | cpu=15.47% rss=253.6MiB fps=59.91 rx=0 sub=0 tf_rej=0 cb2sub=10.239ms
+[5/20] D7_CamMotion_1M_Static bamboviz_fixed r3: VALID | cpu=15.93% rss=254.1MiB fps=59.85 rx=0 sub=0 tf_rej=0 cb2sub=8.805ms
+[6/20] D7_CamMotion_1M_Static bamboviz_event r3: VALID | cpu=16.33% rss=253.5MiB fps=59.66 rx=0 sub=0 tf_rej=0 cb2sub=11.727ms
+[7/20] D7_CamMotion_1M_Static bamboviz_event r4: VALID | cpu=15.47% rss=253.4MiB fps=59.87 rx=0 sub=0 tf_rej=0 cb2sub=22.324ms
+[8/20] D7_CamMotion_1M_Static bamboviz_fixed r4: VALID | cpu=16.1% rss=253.4MiB fps=59.84 rx=0 sub=0 tf_rej=0 cb2sub=12.779ms
+[9/20] D7_CamMotion_1M_Static bamboviz_fixed r5: VALID | cpu=15.37% rss=254.0MiB fps=59.75 rx=0 sub=0 tf_rej=0 cb2sub=21.829ms
+[10/20] D7_CamMotion_1M_Static bamboviz_event r5: VALID | cpu=16.7% rss=254.1MiB fps=59.79 rx=0 sub=0 tf_rej=0 cb2sub=8.976ms
+[11/20] D8_CamMotion_1M_10Hz bamboviz_fixed r1: VALID | cpu=21.67% rss=300.0MiB fps=59.68 rx=308 sub=308 tf_rej=0 cb2sub=9.887ms
+[12/20] D8_CamMotion_1M_10Hz bamboviz_event r1: VALID | cpu=20.67% rss=317.4MiB fps=62.01 rx=308 sub=308 tf_rej=0 cb2sub=6.730ms
+[13/20] D8_CamMotion_1M_10Hz bamboviz_event r2: VALID | cpu=21.73% rss=330.6MiB fps=60.11 rx=308 sub=308 tf_rej=0 cb2sub=7.018ms
+[14/20] D8_CamMotion_1M_10Hz bamboviz_fixed r2: VALID | cpu=20.07% rss=330.3MiB fps=59.4 rx=308 sub=308 tf_rej=0 cb2sub=11.554ms
+[15/20] D8_CamMotion_1M_10Hz bamboviz_fixed r3: VALID | cpu=19.53% rss=330.2MiB fps=59.57 rx=308 sub=308 tf_rej=0 cb2sub=8.954ms
+[16/20] D8_CamMotion_1M_10Hz bamboviz_event r3: VALID | cpu=20.53% rss=302.2MiB fps=61.94 rx=308 sub=308 tf_rej=0 cb2sub=6.586ms
+[17/20] D8_CamMotion_1M_10Hz bamboviz_event r4: VALID | cpu=22.23% rss=347.4MiB fps=60.86 rx=308 sub=308 tf_rej=0 cb2sub=5.427ms
+[18/20] D8_CamMotion_1M_10Hz bamboviz_fixed r4: VALID_WITH_DROPS | cpu=22.53% rss=345.1MiB fps=57.84 rx=308 sub=304 tf_rej=0 cb2sub=6.630ms
+[19/20] D8_CamMotion_1M_10Hz bamboviz_fixed r5: VALID_WITH_DROPS | cpu=21.2% rss=330.0MiB fps=59.63 rx=308 sub=307 tf_rej=0 cb2sub=8.647ms
+[20/20] D8_CamMotion_1M_10Hz bamboviz_event r5: VALID_WITH_DROPS | cpu=21.37% rss=332.9MiB fps=61.58 rx=308 sub=294 tf_rej=0 cb2sub=7.117ms
+=== Suite camera finished (20/20) -> /home/myungw00/PROJECT/bamboviz/results/phase_3_7/benchmarks/final_benchmark.csv ===

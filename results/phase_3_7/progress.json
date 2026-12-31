@@ -1,0 +1,24 @@
+{
+  "current_phase": "benchmark:stress",
+  "benchmarks": {
+    "main": {
+      "done": 105,
+      "total": 105,
+      "last": "D6_KITTI_07/bamboviz_fixed/r5:VALID",
+      "updated_at": "2027-01-01T00:06:08+0900"
+    },
+    "camera": {
+      "done": 20,
+      "total": 20,
+      "last": "D8_CamMotion_1M_10Hz/bamboviz_event/r5:VALID_WITH_DROPS",
+      "updated_at": "2027-01-01T00:19:16+0900"
+    },
+    "stress": {
+      "done": 10,
+      "total": 10,
+      "last": "S1_Static_5M/bamboviz_event/r1:TIMEOUT",
+      "updated_at": "2027-01-01T00:36:53+0900"
+    }
+  },
+  "updated_at": "2027-01-01T00:36:53+0900"
+}
