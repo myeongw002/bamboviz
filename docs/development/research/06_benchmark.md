@@ -137,13 +137,13 @@
 ---
 
 ## 7. 생성된 그래프 목록
-- [point_count_vs_fps.png](../results/plots/point_count_vs_fps.png)
-- [point_count_vs_frame_time.png](../results/plots/point_count_vs_frame_time.png)
-- [point_count_vs_cpu.png](../results/plots/point_count_vs_cpu.png)
-- [point_count_vs_ram.png](../results/plots/point_count_vs_ram.png)
-- [point_count_vs_vram.png](../results/plots/point_count_vs_vram.png)
-- [update_freq_vs_upload_time.png](../results/plots/update_freq_vs_upload_time.png)
-- [standalone_vs_bamboui.png](../results/plots/standalone_vs_bamboui.png)
-- [buffer_strategy_comparison.png](../results/plots/buffer_strategy_comparison.png)
-- [render_mode_comparison.png](../results/plots/render_mode_comparison.png)
-- [distribution_overdraw.png](../results/plots/distribution_overdraw.png)
+- [point_count_vs_fps.png](../../../results/plots/point_count_vs_fps.png)
+- [point_count_vs_frame_time.png](../../../results/plots/point_count_vs_frame_time.png)
+- [point_count_vs_cpu.png](../../../results/plots/point_count_vs_cpu.png)
+- [point_count_vs_ram.png](../../../results/plots/point_count_vs_ram.png)
+- [point_count_vs_vram.png](../../../results/plots/point_count_vs_vram.png)
+- [update_freq_vs_upload_time.png](../../../results/plots/update_freq_vs_upload_time.png)
+- [standalone_vs_bamboui.png](../../../results/plots/standalone_vs_bamboui.png)
+- [buffer_strategy_comparison.png](../../../results/plots/buffer_strategy_comparison.png)
+- [render_mode_comparison.png](../../../results/plots/render_mode_comparison.png)
+- [distribution_overdraw.png](../../../results/plots/distribution_overdraw.png)

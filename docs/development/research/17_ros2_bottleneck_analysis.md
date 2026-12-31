@@ -12,7 +12,7 @@
   - `--render-hz 60` (4.01 s): `rendered_frames=233` (**`57.1 FPS`**), `rx=19 / unique=19` (**100%**)
   - `--render-hz 120` (4.00 s): `rendered_frames=433` (**`114.5 FPS`**), `rx=34 / unique=34` (**100%**)
 
-## 2. Publisher 자체 성능 감사 ([`results/phase_3_5/pipeline/publisher_audit.csv`](../results/phase_3_5/pipeline/publisher_audit.csv))
+## 2. Publisher 자체 성능 감사 ([`results/phase_3_5/pipeline/publisher_audit.csv`](../../../results/phase_3_5/pipeline/publisher_audit.csv))
 | Mode | Subscriber | Target Hz | Actual Hz | Avg `publish()` (ms) | Deadline Miss | Pub CPU % |
 |---|---|---:|---:|---:|---:|---:|
 | `legacy` (매 프레임 16MB 복사) | No Sub | 10 | 10.00 | 0.888 | 0 | 2.00% |
@@ -25,7 +25,7 @@
 
 - **결론**: Publisher는 모든 모드에서 10/30 Hz를 `deadline_miss=0`으로 정확히 발행함. Reader 매칭 시 `publish()` 비용이 `0.86 → 2.32 ms`(**2.7×**) 증가하는 것은 FastDDS 직렬화/전송 비용이며, `preallocated`가 `legacy` 대비 Publisher CPU를 **28%** 절감함.
 
-## 3. 단계별 Ablation C2–C6 ([`results/phase_3_5/pipeline/ablation_c0_c6.csv`](../results/phase_3_5/pipeline/ablation_c0_c6.csv))
+## 3. 단계별 Ablation C2–C6 ([`results/phase_3_5/pipeline/ablation_c0_c6.csv`](../../../results/phase_3_5/pipeline/ablation_c0_c6.csv))
 `1M XYZI (16 MB/msg)`, Reliable, `sync2`, Preallocated Publisher:
 
 | 단계 | 10 Hz Rx / Up (Hz) | 10 Hz CPU % | 10 Hz RSS (MiB) | 30 Hz Rx / Up (Hz) | 30 Hz CPU % | 30 Hz RSS (MiB) | Parse / TF / Up med (ms) |
@@ -41,7 +41,7 @@
   1. `bench_ros2.cpp`에서 첫 유효 클라우드 수신 전 빈 장면 프레임을 포함했음 → **첫 유효 클라우드 커밋 대기 후 측정**으로 해결.
   2. In-flight GPU 프레임 상한이 없어 큐가 무제한 적체됨 → **2 in-flight fence** 적용으로 `1M@30Hz` RSS가 `1,061 MiB → 392 MiB` (**2.7× 감소**).
 
-## 4. DDS 및 QoS 매트릭스 ([`results/phase_3_5/dds/dds_qos_matrix.csv`](../results/phase_3_5/dds/dds_qos_matrix.csv))
+## 4. DDS 및 QoS 매트릭스 ([`results/phase_3_5/dds/dds_qos_matrix.csv`](../../../results/phase_3_5/dds/dds_qos_matrix.csv))
 설치된 RMW: **`rmw_fastrtps_cpp`** (`rmw_cyclonedds_cpp` 미설치).
 
 | Transport | QoS / Depth | 10 Hz Rx (Hz) | 드롭률 | 30 Hz Rx (Hz) | 드롭률 | RSS (MiB, 30 Hz) |
@@ -59,5 +59,5 @@
 - `BestEffort`에서는 커널 `net.core.rmem_max = 4 MiB` 한계로 20–47% 패킷이 유실되고, `Reliable`에서는 재전송으로 **100% 수신**되며 History Depth 1개당 약 **16 MiB**(메시지 1개 크기)만큼 RSS가 선형 증가함 (`109 → 140 → 155 MiB`).
 - **Phase 3 의문 해소**: Phase 3에서 `1M@30Hz`가 `19.28 Hz`였던 이유는 `BestEffort` + 단편화 드롭 때문이었으며, `2M@60Hz`가 `53.88 Hz`였던 것은 OS 스케줄링/소켓 경합 타이밍 차이로 인한 비결정적 UDP 드롭 변동이었음.
 
-![Publish vs Received](../results/phase_3_5/plots/02_publish_vs_received_hz.png)
-![Pipeline Ablation](../results/phase_3_5/plots/04_pipeline_stage_ablation.png)
+![Publish vs Received](../../../results/phase_3_5/plots/02_publish_vs_received_hz.png)
+![Pipeline Ablation](../../../results/phase_3_5/plots/04_pipeline_stage_ablation.png)

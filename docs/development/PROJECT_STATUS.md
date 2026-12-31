@@ -1,9 +1,26 @@
 # PROJECT_STATUS.md
 
 ## Current Phase
-- **Phase 0, 1, 2, 2.5, 3, 3.5 완료** (다음: Phase 4 진입 전 이벤트 기반 dirty-frame repaint 전환 + 30분 무인 Soak 완료)
-- **프로젝트 경로**: `/home/myungw00/PROJECT/bamboviz` (GitHub: `https://github.com/myeongw002/bamboviz`, Branch: `main`)
-- **최종 기술 판정**: **`CONDITIONAL GO`** (상세 근거: [`docs/23_phase_3_5_summary.md`](docs/23_phase_3_5_summary.md))
+- **Phase 0, 1, 2, 2.5, 3, 3.5, 3.6 (Open-Source Preparation) completed**
+- **Repository:** `https://github.com/myeongw002/bamboviz` (Branch: `main`)
+- **Readiness Verdict:** See latest Phase 3.6 report — public documentation, reproducible bootstrap, modular BamboUI patches, standalone example, mouse/keyboard input, event-driven rendering, and message accounting are all verified.
+- **License Status:** `LICENSE.PROPOSED` (Apache-2.0) staged pending owner confirmation.
+
+## Key Phase 3.6 Additions & Fixes
+- [x] **Repository Audit**: [`repository-audit.md`](repository-audit.md)
+- [x] **Mouse & Keyboard Input Fixed**: Added `.focusable(true)` to viewport/sidebar handle, `on_hover_move` Pan handling, and `Ui::add_global_key_handler()` (`WASD/QE/Arrows/R/G/X/Space` + `Ctrl +/-/0`)
+- [x] **Event-Driven ROS 2 Rendering (Default)**: Race-free `ExternalDawnSurface::wake_main_loop()` (atomic flag + `glfwPostEmptyEvent()`), `--event-driven` / `--fixed-rate` toggle:
+  - `Static_1M_Once`: **`0.97%` CPU** (vs Fixed `12.03%`, RViz2 `3.33%` — **3.4×↓**)
+  - `Dyn_100K_10Hz`: **`3.25%` CPU** (vs Fixed `12.00%`, RViz2 `6.53%` — **2.0×↓**)
+  - `KITTI_64ch_07`: **`3.42%` CPU** (vs Fixed `12.39%`, RViz2 `6.97%` — **2.0×↓**)
+  - `Dyn_1M_10Hz`: **`6.72%` CPU** (vs Fixed `15.44%`, RViz2 `43.18%` — **6.4×↓**)
+  - `Dyn_1M_30Hz`: **`15.86%` CPU** (vs Fixed `22.91%`, RViz2 `94.35%` — **5.9×↓**)
+- [x] **Exact Message Accounting**: Separated `gpu_committed` vs `unique_submitted`; Part 4 test `rx=60 == rhs=60, inflight=0`; proved Phase 3.5's 112-msg gap was initial `tf_rejected` under `ExactTimestamp`.
+- [x] **KITTI Publisher Shutdown & Paths**: Removed hardcoded dataset path (uses `--kitti-root` / `KITTI_ROOT`) and fixed `SIGTERM` `RCLError`.
+- [x] **Modular BamboUI Patches & Standalone Example**: `patches/bamboui/0001..0004*.patch` (self-contained, idempotent) + `examples/minimal_dawn_surface/` (zero ROS 2).
+- [x] **Reproducible Bootstrap & Fresh Clone Test**: `scripts/bootstrap.sh` & `scripts/build.sh` verified in `/tmp/bamboviz_fresh_clone` (`results/phase_3_6/fresh_clone_verification.log`) — ROS 2 OFF (`render_core` + both smoke tests), ROS 2 ON (`4/4` ctest), and idempotency re-run all PASS.
+- [x] **Visual Assets & Demo**: Clean screenshots in `assets/screenshots/` (fixed `--color-mode` synthetic override & `Buffer` label wrap) and synthetic `assets/demo/bamboviz-demo.webp` (`2.2 MiB`).
+- [x] **Docs, Notices, CI & Outreach**: `README.md`, `README.ko.md`, `docs/` public guides, `docs/bamboui/`, `docs/development/research/01..23`, `docs/development/outreach/` drafts, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/` templates & CPU-only CI workflow.
 
 ## Completed Tasks
 - [x] **Phase 0–2**: 환경 검사, BamboUI `565f68d6` 분석, Option C (`ExternalDawnSurface`) 최소 패치, Rendering PoC, Phase 2 PointCloud 벤치마크 (`results/` 원본 보존, `docs/01`–`07`)
@@ -12,14 +29,14 @@
 - [x] **Phase 3-A/B/C (ROS2 Jazzy / PointCloud2 / TF2)**: `BAMBOVIZ_ENABLE_ROS2` 선택 빌드, 3-스레드(`Main`/`Executor`/`Worker`), Topic 탐색, QoS 프리셋 및 불일치 경고, Direct/Generic Dual-Path(20/20 테스트 PASS), 7 Color Mode + 4 Colormap + Invert(재업로드 0), `tf2_ros` Exact Stamp 조회 + `FALLBACK (Latest TF)` 경고 (`docs/10`–`12`)
 - [x] **Phase 3-D (ROS2 실시간 벤치마크 & 안정성)**: KITTI 실데이터(1.78M) + 합성 6종(`100K/500K/1M@10Hz`, `1M@30Hz`, `Static_2M`, `Overload_2M_60Hz`) 측정, 그래프 2종 생성, 5회 연속 통합 테스트 + 60초 `1M@10Hz` Soak + Publisher 중단/재시작 테스트 PASS (`docs/13_ros2_benchmark.md`, `results/phase_3/`)
 - [x] **Phase 3-E (RViz2 최초 블랙박스 비교)**: Reliable QoS 완전 일치(불일치 경고 0건), 교차 순서 `n=3` 반복, `bamboviz` vs `/opt/ros/jazzy/bin/rviz2` 비교 및 그래프 생성 (`docs/14_rviz2_comparison.md`, `results/rviz2_comparison/`) — **단, CPU 수치는 Phase 3.5에서 `0.053 FPS` 정체 버그로 정정됨**
-- [x] **Phase 3.5-A (정확성 감사)**: `ActiveCloudState` 원자적 커밋, `TransformPolicy`/`TfFailureReason`/`setUsingDedicatedThread(true)`, `subscription_epoch_` vs `frame_epoch_` 분리, `test_correctness_audit` 25/25 PASS (`ctest` 4/4 PASS, [`docs/15_correctness_audit.md`](docs/15_correctness_audit.md))
-- [x] **Phase 3.5-B/C (추적·병목 규명)**: `PipelineTracker`(T1–T12, 4096 링), `Profiler` `kMaxSamples=16384`, `ExternalDawnSurface` 60 Hz 정체 버그(`0.053 → 57.1 FPS`) 수정, FastDDS `537 KB` SHM→UDPv4 단편화 규명, Ablation C2–C6 ([`docs/16`](docs/16_message_tracking.md), [`docs/17`](docs/17_ros2_bottleneck_analysis.md))
-- [x] **Phase 3.5-D (GPU 버퍼 검증)**: 5종 전략 Fenced `n=3` 비교 및 Unfenced `655.05 ms / 1.11 GiB` 재현·해결, 기본 전략 **`SyncStagingDoubleBuffer`** 확정 ([`docs/18_gpu_buffer_validation.md`](docs/18_gpu_buffer_validation.md))
-- [x] **Phase 3.5-E (실제 64ch KITTI Odometry)**: Seq `00/01/05/07` 검증 (`9.4–9.7 Hz`, `gpu 0.010–0.021 ms`, `f64_vs_f32_max_err < 5.5e-6`, [`docs/19_kitti_sequence_validation.md`](docs/19_kitti_sequence_validation.md))
-- [x] **Phase 3.5-F (공정 RViz2 비교)**: `1227×720` vs `1280×720`, Reliable(`incompatible=0`), `30/60/120 Hz` 스윕, `n=3` 교차 실행, 외부 비콘 캡처 한계 기록 ([`docs/20_rviz2_fair_comparison.md`](docs/20_rviz2_fair_comparison.md))
-- [x] **Phase 3.5-G (메모리·안정성)**: 180 s Soak(`dynamic_1m_10hz` `+0.058 MiB/min`, `kitti_seq07` 리사이즈 후 `+0.000 MiB/min`, `idle` 45 s, `static_1m` 0 s), ASan/UBSan/TSan 자체 코드 오류 **0건** ([`docs/21_memory_stability.md`](docs/21_memory_stability.md))
-- [x] **Phase 3.5-H (Startup·UI)**: `popen("xrandr")` → `dlopen("libX11.so.6")` 교체(`411.59 → 252.40 ms` ROS2), `scale_to_monitor=false` 정확 뷰포트 고정, `std::_Exit(0)` 종료 안정화 ([`docs/22_startup_analysis.md`](docs/22_startup_analysis.md))
-- [x] **Phase 3.5 종합 그래프 16종 및 요약**: `results/phase_3_5/plots/01_*.png`~`16_*.png`, [`docs/23_phase_3_5_summary.md`](docs/23_phase_3_5_summary.md)
+- [x] **Phase 3.5-A (정확성 감사)**: `ActiveCloudState` 원자적 커밋, `TransformPolicy`/`TfFailureReason`/`setUsingDedicatedThread(true)`, `subscription_epoch_` vs `frame_epoch_` 분리, `test_correctness_audit` 25/25 PASS (`ctest` 4/4 PASS, [`research/15_correctness_audit.md`](research/15_correctness_audit.md))
+- [x] **Phase 3.5-B/C (추적·병목 규명)**: `PipelineTracker`(T1–T12, 4096 링), `Profiler` `kMaxSamples=16384`, `ExternalDawnSurface` 60 Hz 정체 버그(`0.053 → 57.1 FPS`) 수정, FastDDS `537 KB` SHM→UDPv4 단편화 규명, Ablation C2–C6 ([`research/16`](research/16_message_tracking.md), [`research/17`](research/17_ros2_bottleneck_analysis.md))
+- [x] **Phase 3.5-D (GPU 버퍼 검증)**: 5종 전략 Fenced `n=3` 비교 및 Unfenced `655.05 ms / 1.11 GiB` 재현·해결, 기본 전략 **`SyncStagingDoubleBuffer`** 확정 ([`research/18_gpu_buffer_validation.md`](research/18_gpu_buffer_validation.md))
+- [x] **Phase 3.5-E (실제 64ch KITTI Odometry)**: Seq `00/01/05/07` 검증 (`9.4–9.7 Hz`, `gpu 0.010–0.021 ms`, `f64_vs_f32_max_err < 5.5e-6`, [`research/19_kitti_sequence_validation.md`](research/19_kitti_sequence_validation.md))
+- [x] **Phase 3.5-F (공정 RViz2 비교)**: `1227×720` vs `1280×720`, Reliable(`incompatible=0`), `30/60/120 Hz` 스윕, `n=3` 교차 실행, 외부 비콘 캡처 한계 기록 ([`research/20_rviz2_fair_comparison.md`](research/20_rviz2_fair_comparison.md))
+- [x] **Phase 3.5-G (메모리·안정성)**: 180 s Soak(`dynamic_1m_10hz` `+0.058 MiB/min`, `kitti_seq07` 리사이즈 후 `+0.000 MiB/min`, `idle` 45 s, `static_1m` 0 s), ASan/UBSan/TSan 자체 코드 오류 **0건** ([`research/21_memory_stability.md`](research/21_memory_stability.md))
+- [x] **Phase 3.5-H (Startup·UI)**: `popen("xrandr")` → `dlopen("libX11.so.6")` 교체(`411.59 → 252.40 ms` ROS2), `scale_to_monitor=false` 정확 뷰포트 고정, `std::_Exit(0)` 종료 안정화 ([`research/22_startup_analysis.md`](research/22_startup_analysis.md))
+- [x] **Phase 3.5 종합 그래프 16종 및 요약**: `results/phase_3_5/plots/01_*.png`~`16_*.png`, [`research/23_phase_3_5_summary.md`](research/23_phase_3_5_summary.md)
 
 ## Current Architecture
 - **Option C**: 단일 Dawn `wgpu::Device` / `wgpu::Queue` / `wgpu::CommandEncoder` 공유 (`Depth32Float`, `TimestampQuery`, 최대 512 MiB SSBO, `adapter_name`/`backend` 조회)

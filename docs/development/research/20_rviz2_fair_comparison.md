@@ -14,8 +14,8 @@ Clean-room 원칙에 따라 RViz2 내부 소스코드는 일절 열람하지 않
 
 ## 2. 통제 조건 및 실험 설계
 
-스크립트: [`scripts/phase35_rviz2_fair.sh`](../scripts/phase35_rviz2_fair.sh)
-Raw Data: [`results/phase_3_5/rviz2/rviz2_fair.csv`](../results/phase_3_5/rviz2/rviz2_fair.csv), [`results/phase_3_5/rviz2/visual_freshness.csv`](../results/phase_3_5/rviz2/visual_freshness.csv)
+스크립트: [`scripts/phase35_rviz2_fair.sh`](../../../scripts/phase35_rviz2_fair.sh)
+Raw Data: [`results/phase_3_5/rviz2/rviz2_fair.csv`](../../../results/phase_3_5/rviz2/rviz2_fair.csv), [`results/phase_3_5/rviz2/visual_freshness.csv`](../../../results/phase_3_5/rviz2/visual_freshness.csv)
 
 | 통제 항목 | `bamboviz` | `rviz2` |
 |---|---|---|
@@ -100,7 +100,7 @@ Raw Data: [`results/phase_3_5/rviz2/rviz2_fair.csv`](../results/phase_3_5/rviz2/
    - **주의 (Known Limitation)**: X11 `import -window`가 `rviz2` OpenGL 창을 1장 읽는 데 약 **7초**가 소요되어 실제 10 Hz 업데이트를 전혀 샘플링할 수 없다. 따라서 본 실험은 양 앱 모두 화면이 갱신됨(정체되지 않음)을 정성적으로 확인한 수준이며, **외부 캡처 기반 10 Hz 실시간 신선도 비교는 불가(Inconclusive)** 로 기록한다.
 3. **잔여 차이**: `bamboviz` 뷰포트(`1227×720`)는 RViz2(`1280×720`) 대비 가로가 53 px(4.1%) 작으며(접힌 사이드바 핸들 폭), 이는 대용량 CPU 격차(2.75–4.17×)를 설명할 만한 크기는 아니다.
 
-![Fair CPU Comparison](../results/phase_3_5/plots/11_rviz2_vs_bamboviz_cpu.png)
-![Fair RAM PSS Comparison](../results/phase_3_5/plots/12_rviz2_vs_bamboviz_ram.png)
-![Actual Display Rate](../results/phase_3_5/plots/13_actual_display_rate.png)
-![Data Freshness](../results/phase_3_5/plots/14_data_freshness.png)
+![Fair CPU Comparison](../../../results/phase_3_5/plots/11_rviz2_vs_bamboviz_cpu.png)
+![Fair RAM PSS Comparison](../../../results/phase_3_5/plots/12_rviz2_vs_bamboviz_ram.png)
+![Actual Display Rate](../../../results/phase_3_5/plots/13_actual_display_rate.png)
+![Data Freshness](../../../results/phase_3_5/plots/14_data_freshness.png)

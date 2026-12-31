@@ -3,16 +3,16 @@
 ## 1. 실험 환경 및 측정 조건
 - **시스템**: Ubuntu 24.04 LTS, NVIDIA GeForce RTX 5070 (Driver `595.99.02`), ROS2 Jazzy (`rmw_fastrtps_cpp`, `net.core.rmem_max=4 MiB`)
 - **렌더러**: `bamboviz_ros2_bench` (Release, `1280×720`, `RGBA8Unorm` + `Depth32Float`, `PointList 1px`, `AsyncStagingTripleBuffer`, `TimestampQuery`)
-- **실데이터**: `/home/myungw00/PROJECT/kitti_tracking_vlp16/data/reconstructed_scenes/0000/000100/scene_combined.bin` (**1,783,787 points**, read-only)
+- **실데이터**: `<KITTI_VLP16_RECONSTRUCTED>/0000/000100/scene_combined.bin` (**1,783,787 points**, read-only)
 - **Clock Domain 분리**:
   - `lat_proc_*`, `lat_sub_*`, `lat_gpu_*`: 모두 단일 `std::chrono::steady_clock` 도메인에서 **Callback 수신 시점(`callback_tp`) 기준**으로 측정
   - ROS Header Stamp / System Clock과 직접 차감하지 않음
   - Present 대기 시각은 headless 벤치마크에서 측정 불가하므로 Submission Latency(`cb→submit`)와 GPU Readback 완료 시점(`cb→gpu_done`)까지만 보고
 - **Raw Data / Plots**:
-  - [ros2_bench.csv](file:///home/myungw00/PROJECT/bamboviz/results/phase_3/ros2_bench.csv)
-  - [ros2_throughput.png](file:///home/myungw00/PROJECT/bamboviz/results/phase_3/ros2_throughput.png)
-  - [ros2_latency.png](file:///home/myungw00/PROJECT/bamboviz/results/phase_3/ros2_latency.png)
-  - [stability_test.log](file:///home/myungw00/PROJECT/bamboviz/results/phase_3/stability_test.log)
+  - [ros2_bench.csv](../../../results/phase_3/ros2_bench.csv)
+  - [ros2_throughput.png](../../../results/phase_3/ros2_throughput.png)
+  - [ros2_latency.png](../../../results/phase_3/ros2_latency.png)
+  - [stability_test.log](../../../results/phase_3/stability_test.log)
 
 ## 2. 시나리오별 성능 결과 (`results/phase_3/ros2_bench.csv`)
 
@@ -30,7 +30,7 @@
 > \* `Static_2M`은 `0.5 Hz` 단일 메시지 업로드가 10초 측정 구간 내 1회 발생하여 대부분 프레임이 빈/초기 상태 또는 정적 캐시로 돌아 평균 `gpu=0.019 ms`, `upload_med=17.513 ms`(1회 표본)로 측정됨.  
 > \* 모든 시나리오에서 `invalid_msgs = 0`, `tf_rejected = 0`.
 
-![ROS2 Throughput](file:///home/myungw00/PROJECT/bamboviz/results/phase_3/ros2_throughput.png)
+![ROS2 Throughput](../../../results/phase_3/ros2_throughput.png)
 
 ## 3. 지연 시간 분석 (Callback `steady_clock` 도메인)
 
@@ -43,7 +43,7 @@
 | `Synthetic_1M_30Hz` | 0.078 / 0.107 | 2.340 / 3.488 / 4.812 / 27.633 | 3.396 / 4.586 |
 | `Overload_2M_60Hz` | 0.084 / 0.184 | 5.469 / 9.025 / 10.889 / 11.918 | 7.382 / 11.528 |
 
-![ROS2 Latency](file:///home/myungw00/PROJECT/bamboviz/results/phase_3/ros2_latency.png)
+![ROS2 Latency](../../../results/phase_3/ros2_latency.png)
 
 ### 핵심 병목 및 관찰 사항
 1. **Direct Path 파싱은 사실상 0 비용**: 1M~2M 포인트에서도 `parse_med = 0.036–0.045 ms`.

@@ -1,103 +1,141 @@
-# README.md — bamboviz
+<div align="center">
 
-기존 RViz2(Qt + OGRE)와 완전히 독립적인 Clean-room 구현을 목표로 하는 **C++20 + BamboUI + WebGPU (Dawn/Vulkan)** 기반 차세대 ROS2 시각화 도구입니다.  
-현재 저장소는 **Phase 0(분석·설계) → Phase 1(렌더링 PoC) → Phase 2(PointCloud 벤치마크) → Phase 2.5(UI 스케일링·벤치마크 감사) → Phase 3(ROS2 Jazzy 연동) → Phase 3.5(정확성 감사·병목 규명·공정 RViz2 비교)** 단계까지 완료되었습니다 (`CONDITIONAL GO`).
+# bamboviz
 
-> [!IMPORTANT]
-> **Phase 3 (`docs/14`) 수치 정정**: Phase 3.5에서 `ExternalDawnSurface` 60 Hz 애니메이션 정체 버그(`0.053 FPS`)를 적발·수정하고 공정 조건으로 재측정했습니다. 최신 비교 수치는 [docs/20_rviz2_fair_comparison.md](docs/20_rviz2_fair_comparison.md) 및 [docs/23_phase_3_5_summary.md](docs/23_phase_3_5_summary.md)를 참조하세요.
+**A lightweight, GPU-accelerated ROS 2 visualization tool built with C++20, BamboUI, and WebGPU.**
 
-## 핵심 특징
-- **Clean-room 아키텍처**: RViz2 내부 소스코드를 전혀 사용하지 않으며 Qt / OGRE 의존성 제거
-- **독립 렌더링 코어 (`bamboviz_render`)**: BamboUI 및 ROS2 의존성 **0개** (C++20, Eigen3, Dawn WebGPU)
-- **단일 Dawn Device 공유 (Option C)**: 최소 패치(`patches/bamboui_custom_dawn_surface.patch`)로 BamboUI와 동일한 `WGPUDevice`/`WGPUQueue`/`WGPUCommandEncoder` 공유, `Depth32Float` + Compute Shader + `TimestampQuery` + Adapter 정보 노출 + Zero-copy 합성 달성
-- **전역 UI 스케일링 (`bamboviz_ui_theme`)**: `Auto`(XRandR DPI 감지, 이중 스케일링 방지), `100%`–`250%`, `Ctrl +/-/0`, `--ui-scale`, `~/.config/bamboviz/config.json` 저장
-- **ROS2 Jazzy 선택적 빌드 (`BAMBOVIZ_ENABLE_ROS2`)**:
-  - 별도 `SingleThreadedExecutor` 스레드 + Worker 스레드 + Latest-Frame 덮어쓰기 슬롯
-  - Topic 탐색, QoS 프리셋(`Auto`, `SensorData`, `Reliable`, `BestEffort`, `TransientLocal`) 및 불일치 경고
-  - `PointCloud2` **Direct / Generic Dual-Path** + 7종 Color Mode + 4종 Colormap + Invert (재업로드 0)
-  - `tf2_ros::Buffer` / `TransformListener` + Exact Stamp 조회 & 명시적 `FALLBACK (Latest TF)` 경고 + GPU Vertex 변환
-- **고정 라이브러리 버전**:
-  - BamboUI `565f68d6b8b2f73ceb029fe24d9457e6ad1cd3b7` (Apache-2.0)
-  - Dawn `5d740418dea3c204d82fc369305bd5f8c76f1d49` (BSD-3-Clause)
-  - Eigen3 `3.4.0` (MPL2)
+[English](README.md) | [한국어](README.ko.md)
 
-## 시스템 요구사항
-- Ubuntu 24.04 LTS (x86_64)
-- GCC 13+ (C++20), CMake 3.22+, Make
-- Vulkan 지원 GPU 및 드라이버 (검증 환경: NVIDIA GeForce RTX 5070, Driver `595.99.02`)
-- `libeigen3-dev`, `libvulkan-dev`, `libfreetype-dev`, `libicu-dev`, X11 개발 헤더
-- (선택) ROS2 Jazzy (`rclcpp`, `sensor_msgs`, `tf2`, `tf2_ros`, `tf2_eigen`)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-blue)
+![ROS 2](https://img.shields.io/badge/ROS%202-Jazzy%20(optional)-22314E)
+![Platform](https://img.shields.io/badge/Platform-Ubuntu%2024.04%20x86__64-E95420)
+![Graphics](https://img.shields.io/badge/Graphics-WebGPU%20%2F%20Dawn%20%2F%20Vulkan-6E4AFF)
+![Status](https://img.shields.io/badge/Status-Early%20Development-orange)
 
-## 빌드 방법
+</div>
+
+> **Independent Project Notice:** `bamboviz` is an independent experimental project and is not officially affiliated with or endorsed by the BamboUI or ROS 2 projects. No Qt or OGRE dependencies and no RViz2 source code are used.
+
+![bamboviz synthetic demo preview](assets/demo/bamboviz-demo.webp)
+
+---
+
+## Key Features
+
+- **Custom WebGPU Renderer (`bamboviz_render`)**: C++20 rendering core using Dawn/Vulkan with `Depth32Float` depth testing, custom WGSL shaders (`PointList` and instanced quads), compute shader support, and GPU timestamp queries. Zero dependency on BamboUI or ROS 2.
+- **Native BamboUI Integration**: Shares BamboUI's active `WGPUDevice`, `WGPUQueue`, and `WGPUCommandEncoder` via local patches (`ExternalDawnSurface`), compositing the 3D viewport into the UI tree with no CPU readback.
+- **Optional ROS 2 Jazzy Support (`bamboviz_ros2`)**:
+  - Dedicated executor and worker threads with latest-frame overwriting and epoch fencing on topic/frame changes.
+  - Topic browser with QoS presets (`Auto`, `SensorData`, `Reliable`, `BestEffort`, `TransientLocal`) and incompatibility warnings.
+  - `PointCloud2` **Direct / Generic dual-path** decoding, 7 color modes (`Flat`, `Height Z`, `Distance`, `Intensity`, `Reflectivity`, `RGB`, `Ring`), and 4 colormaps (`Turbo`, `Viridis`, `Grayscale`, `Rainbow`) with zero re-upload when changing color settings.
+  - `tf2_ros` transform lookup with explicit policies (`ExactTimestamp` default, `BoundedWait`, `LatestFallback` opt-in, `RejectInvalid`), atomic cloud+transform GPU commits, and stale-TF indicators.
+- **Event-Driven Rendering**: Default ROS 2 mode wakes only on new snapshots, camera motion, or UI interaction—dropping idle static CPU usage below 1% while preserving full frame delivery.
+- **Interactive Controls & UI Scaling**: Mouse orbit/pan/zoom, keyboard camera navigation (`WASD`, `Q/E`, Arrow keys, `R`, `G`, `X`, `Space`), DPI-aware UI scaling (`Auto`, `100%`–`250%`, `Ctrl + / - / 0`), and a resizable collapsible sidebar.
+
+## Screenshots
+
+| Main Application (ROS 2 Live) | KITTI 64-Channel LiDAR | Standalone `ExternalDawnSurface` |
+|---|---|---|
+| ![Overview](assets/screenshots/overview.png) | ![KITTI](assets/screenshots/kitti-lidar.png) | ![ExternalDawnSurface](assets/screenshots/external-dawn-surface.png) |
+
+## Quick Start
+
+### Without ROS 2 (Synthetic Demo & Standalone Example)
+
 ```bash
-# 1) BamboUI 빌드 (Dawn 자동 다운로드 + 패치 적용 상태)
-cmake -S third_party/bamboui -B third_party/bamboui/build -DCMAKE_BUILD_TYPE=Release -DBAMBOO_WAYLAND=OFF
-cmake --build third_party/bamboui/build -j$(nproc) --target bamboo
+git clone https://github.com/myeongw002/bamboviz.git
+cd bamboviz
 
-# 2) bamboviz 빌드 (ROS2 비활성 / 독립 빌드)
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBAMBOVIZ_ENABLE_ROS2=OFF
-cmake --build build -j$(nproc)
+# Clone pinned BamboUI, apply patches/bamboui/, fetch Dawn, build libbamboo.so
+./scripts/bootstrap.sh
 
-# 3) bamboviz 빌드 (ROS2 Jazzy 통합 빌드)
-source /opt/ros/jazzy/setup.bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBAMBOVIZ_ENABLE_ROS2=ON
-cmake --build build -j$(nproc)
+# Build core, GUI viewer, tests, benchmarks, and standalone example
+./scripts/build.sh --release
+
+# Launch synthetic 1M-point demo
+./build/bamboviz_app --points 1000000
+
+# Run standalone ROS 2-free ExternalDawnSurface cube example
+./build/examples/minimal_dawn_surface/minimal_dawn_surface
 ```
 
-## 실행 및 테스트
+### With ROS 2 Jazzy
+
 ```bash
-# 전체 자동 테스트 (render_core, pointcloud2_parser, ros2_integration, correctness_audit)
-ctest --test-dir build --output-on-failure -V
+source /opt/ros/jazzy/setup.bash
+./scripts/build.sh --release --ros2
 
-# Dawn 단독 실행 + 1M LiDAR 스냅샷 저장
-./build/bamboviz_standalone --points 1000000 --ppm results/standalone_1M.ppm
-
-# BamboUI 통합 GUI 실행 (UI Scale / ROS2 토픽 지정 가능)
-./build/bamboviz_app --points 1000000 --ui-scale 1.5
 ./build/bamboviz_app --ros-topic /points_raw --fixed-frame map
 ```
 
-## 벤치마크 및 그래프 생성
-```bash
-# Phase 2 원본 벤치마크 (결과 보존: results/)
-./build/bamboviz_bench --output-dir results --warmup 2 --duration 5 --repeats 3 --suite core --csv-name benchmark_raw.csv
-python3 scripts/plot_benchmarks.py --input-dir results --output-dir results/plots
+For system prerequisites and troubleshooting, see [`docs/installation.md`](docs/installation.md).
 
-# Phase 2.5 Audit 벤치마크 (results/phase_2_5/)
-./build/bamboviz_phase25_bench --output-dir results/phase_2_5 --warmup 2 --duration 6 --repeats 3
+## Architecture
 
-# Phase 3 ROS2 + RViz2 블랙박스 비교 (results/phase_3/, results/rviz2_comparison/)
-bash scripts/run_phase3_and_rviz2.sh all
-python3 scripts/plot_phase25_and_3.py
-# Phase 3.5 공정 RViz2 비교 / Soak / 그래프 16종 (results/phase_3_5/)
-bash scripts/phase35_rviz2_fair.sh 3 5 20
-bash scripts/phase35_soak.sh 1800 5   # 30분 연속 Soak
-python3 scripts/plot_phase35.py
-```
+`bamboviz` separates framework-agnostic rendering (`bamboviz_render`), UI scaling (`bamboviz_ui_theme`), optional ROS 2 ingestion (`bamboviz_ros2`), and the BamboUI desktop shell (`bamboviz_app`).
 
-## 문서 목차
-- [AGENTS.md](AGENTS.md) — 개발 원칙 및 Clean-room 규칙
-- [PROJECT_STATUS.md](PROJECT_STATUS.md) — 현재 진행 상태 및 인수인계 요약
-- [docs/01_environment.md](docs/01_environment.md) — 시스템·GPU·도구 환경 검사
-- [docs/02_bamboui_analysis.md](docs/02_bamboui_analysis.md) — BamboUI 소스코드 분석 및 선행 조사 검증
-- [docs/03_architecture.md](docs/03_architecture.md) — 시스템/스레드/생명주기 아키텍처 설계
-- [docs/04_architecture_decisions.md](docs/04_architecture_decisions.md) — 대안 비교 및 ADR
-- [docs/05_rendering_poc.md](docs/05_rendering_poc.md) — Phase 1 Rendering PoC 검증 결과
-- [docs/06_benchmark.md](docs/06_benchmark.md) — Phase 2 PointCloud 성능 벤치마크 분석
-- [docs/07_roadmap.md](docs/07_roadmap.md) — 향후 개발 로드맵 (Phase 4+)
-- [docs/08_ui_scaling.md](docs/08_ui_scaling.md) — Phase 2.5-A UI 스케일링 및 가독성 개선
-- [docs/09_benchmark_audit.md](docs/09_benchmark_audit.md) — Phase 2.5-B 벤치마크 감사 및 비동기 Staging 분석
-- [docs/10_ros2_architecture.md](docs/10_ros2_architecture.md) — Phase 3-A ROS2 Jazzy 아키텍처
-- [docs/11_pointcloud2_pipeline.md](docs/11_pointcloud2_pipeline.md) — Phase 3-B PointCloud2 Direct/Generic 파이프라인
-- [docs/12_tf2_integration.md](docs/12_tf2_integration.md) — Phase 3-C TF2 좌표 변환 및 Fixed Frame
-- [docs/13_ros2_benchmark.md](docs/13_ros2_benchmark.md) — Phase 3-D ROS2 실시간 벤치마크 및 안정성 검증
-- [docs/14_rviz2_comparison.md](docs/14_rviz2_comparison.md) — Phase 3-E RViz2 최초 비교 (**원본 보존; CPU 수치는 Phase 3.5에서 정정**)
-- [docs/15_correctness_audit.md](docs/15_correctness_audit.md) — Phase 3.5-A TF2/Epoch/Atomic Commit 감사
-- [docs/16_message_tracking.md](docs/16_message_tracking.md) — Phase 3.5-B T1–T12 메시지 추적 및 회계
-- [docs/17_ros2_bottleneck_analysis.md](docs/17_ros2_bottleneck_analysis.md) — Phase 3.5-C `0.053 FPS` 버그 규명·Ablation·DDS/QoS
-- [docs/18_gpu_buffer_validation.md](docs/18_gpu_buffer_validation.md) — Phase 3.5-D GPU 버퍼 검증 (`SyncStagingDoubleBuffer` 확정)
-- [docs/19_kitti_sequence_validation.md](docs/19_kitti_sequence_validation.md) — Phase 3.5-E 실제 64채널 KITTI Odometry 검증
-- [docs/20_rviz2_fair_comparison.md](docs/20_rviz2_fair_comparison.md) — Phase 3.5-F 공정한 RViz2 비교 및 Phase 3 정정
-- [docs/21_memory_stability.md](docs/21_memory_stability.md) — Phase 3.5-G 180 s Soak 및 ASan/UBSan/TSan 검증
-- [docs/22_startup_analysis.md](docs/22_startup_analysis.md) — Phase 3.5-H `libX11` Startup 최적화 및 UI 상태 분석
-- [docs/23_phase_3_5_summary.md](docs/23_phase_3_5_summary.md) — Phase 3.5 종합 요약 및 `CONDITIONAL GO` 판정
+See [`docs/architecture.md`](docs/architecture.md) for Mermaid diagrams covering the threading model, `ActiveCloudState` atomic GPU commits, event-driven wake-ups, and resource ownership.
+
+## BamboUI Integration (`ExternalDawnSurface`)
+
+To help BamboUI maintainers and WebGPU developers evaluate the shared-device approach without installing ROS 2, we provide:
+
+- [`patches/bamboui/`](patches/bamboui/README.md) — 4 ordered, self-contained patches against BamboUI commit `565f68d6`
+- [`examples/minimal_dawn_surface/`](examples/minimal_dawn_surface/README.md) — standalone rotating cube demo (BamboUI + Dawn only)
+- [`docs/bamboui/external-dawn-surface.md`](docs/bamboui/external-dawn-surface.md) — API, ownership contract, thread safety, and known limitations
+
+## Performance Snapshot (Controlled Local Measurements)
+
+Measured on Ubuntu 24.04, NVIDIA GeForce RTX 5070 (Vulkan), ROS 2 Jazzy (`rmw_fastrtps_cpp`), Reliable QoS, `n = 3` runs (`1227×720` `bamboviz` viewport vs `1280×720` RViz2 window). RViz2 numbers are black-box measurements from the same host (`incompatible QoS = 0`).
+
+| Scenario | `bamboviz` Event-Driven CPU | `bamboviz` Fixed 60 Hz CPU | `rviz2` 60 Hz CPU | `bamboviz` PSS (MiB) | `rviz2` PSS (MiB) |
+|---|---:|---:|---:|---:|---:|
+| `Static_1M_Once` | **0.97%** | 12.03% | 3.33% | 152.8 | 206.2 |
+| `Dyn_100K_10Hz` | **3.25%** | 12.00% | 6.53% | 108.0 | 124.2 |
+| `KITTI_64ch_07` (123K) | **3.42%** | 12.39% | 6.97% | 120.1 | 129.9 |
+| `Dyn_1M_10Hz` | **6.72%** | 15.44% | 43.18% | 236.6 | 309.0 |
+| `Dyn_1M_30Hz` | **15.86%** | 22.91% | 94.35% | 226.6 | 353.9 |
+
+**Caveats:** Results come from a single NVIDIA X11 system; RViz2's internal rendering FPS, message latency, and OpenGL per-process VRAM are not measurable black-box; `bamboviz` currently implements a smaller display feature set than RViz2. Full methodology, unfavorable historical results, earlier measurement corrections, and reproduction scripts are in [`docs/performance.md`](docs/performance.md).
+
+## Supported Platforms
+
+| Platform | Display Server | GPU Backend | Status |
+|---|---|---|---|
+| Ubuntu 24.04 (`x86_64`) | X11 | Vulkan (NVIDIA RTX 5070) | Tested |
+| Ubuntu 24.04 (`x86_64`) | Wayland | Vulkan | Untested |
+| AMD / Intel Linux GPUs | X11 / Wayland | Vulkan | Untested |
+| macOS / Windows | Native | Metal / D3D12 | Untested |
+
+## Documentation
+
+Full index: [`docs/README.md`](docs/README.md)
+
+- **Users:** [Installation](docs/installation.md) · [Getting Started](docs/getting-started.md) · [User Guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md)
+- **Developers:** [Architecture](docs/architecture.md) · [Rendering](docs/rendering.md) · [ROS 2 Integration](docs/ros2-integration.md) · [Roadmap](docs/roadmap.md)
+- **BamboUI Developers:** [Integration](docs/bamboui/integration.md) · [ExternalDawnSurface](docs/bamboui/external-dawn-surface.md) · [Known Limitations](docs/bamboui/known-limitations.md)
+- **Researchers:** [Performance & Benchmarks](docs/performance.md)
+- **Development Records:** [Repository Audit](docs/development/repository-audit.md) · [Project Status](docs/development/PROJECT_STATUS.md) · [Research Logs](docs/development/research/)
+
+## Roadmap (Summary)
+
+- **Available:** WebGPU `PointCloud2` viewer, Direct/Generic dual-path, `tf2` transforms, color modes/colormaps, UI scaling, event-driven rendering, standalone `ExternalDawnSurface` example.
+- **Planned:** `LaserScan`, `Odometry`, `Path`, `Pose`/`PoseArray`, `Marker`/`MarkerArray`, `TF Tree`, `URDF`, 2D camera/occupancy views, `rosbag2`/`MCAP` timeline playback, and topic plotting.
+
+See [`docs/roadmap.md`](docs/roadmap.md) for details.
+
+## Contributing
+
+Contributions are welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) (including our clean-room policy and architecture boundaries).
+
+## Acknowledgements
+
+- [BamboUI](https://github.com/Scrakk-Team/bamboui) (Apache-2.0)
+- [Dawn](https://github.com/google/dawn) (WebGPU implementation)
+- [ROS 2](https://docs.ros.org/) (`rclcpp`, `sensor_msgs`, `tf2`)
+- [Eigen](https://eigen.tuxfamily.org/)
+- See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete notices.
+
+## License
+
+A root license has **not yet been finalized** by the repository owner. **Apache License 2.0** is proposed and staged in [`LICENSE.PROPOSED`](LICENSE.PROPOSED) pending confirmation (see [`docs/development/license-audit.md`](docs/development/license-audit.md)). Third-party components remain under their respective licenses documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

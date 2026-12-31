@@ -1,7 +1,7 @@
 # 18. Phase 3.5-D GPU Buffer 전략 재검증 및 600 ms 스톨 규명
 
 ## 1. 기존 `600 ms` Frame Spike 및 `1.1 GiB` RSS 팽창 원인 증명
-[`results/phase_3_5/gpu_buffers/standalone_matrix.csv`](../results/phase_3_5/gpu_buffers/standalone_matrix.csv)
+[`results/phase_3_5/gpu_buffers/standalone_matrix.csv`](../../../results/phase_3_5/gpu_buffers/standalone_matrix.csv)
 
 | 조건 (`AsyncStagingTripleBuffer`, `1M @ 20 Hz`) | Effective Up (Hz) | Busy Skip | Frame Max (ms) | RAM RSS (MiB) |
 |---|---:|---:|---:|---:|
@@ -36,5 +36,5 @@
 3. Triple Buffer 대비 `1M`에서 **30.5 MiB**, `2M`에서 **61.0 MiB** 메모리를 절약하면서 `2M @ 60 Hz` (`1.77 GB/s`)까지 손실 0으로 유지함.
 4. `bamboviz_app` 기본 전략을 기존 `AsyncStagingTripleBuffer`에서 **`SyncStagingDoubleBuffer`**로 변경 확정.
 
-![Buffer Success Rate](../results/phase_3_5/plots/09_buffer_strategy_success_rate.png)
-![Buffer P99 Latency](../results/phase_3_5/plots/10_buffer_strategy_p99_latency.png)
+![Buffer Success Rate](../../../results/phase_3_5/plots/09_buffer_strategy_success_rate.png)
+![Buffer P99 Latency](../../../results/phase_3_5/plots/10_buffer_strategy_p99_latency.png)

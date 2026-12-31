@@ -12,9 +12,9 @@
   - GPU 경쟁 방지: 순차 실행 + **교차 순서** (`r=1,3`: `bamboviz → rviz2`, `r=2`: `rviz2 → bamboviz`)
   - Warm-up `5 s`, 측정 `15 s`, 독립 반복 **`n = 3`** (주의: 초기 권장 조건 30 s 대비 단축된 15 s 측정)
 - **Raw Data / Graph**:
-  - [rviz2_vs_bamboviz.csv](file:///home/myungw00/PROJECT/bamboviz/results/rviz2_comparison/rviz2_vs_bamboviz.csv)
-  - [bamboviz_cmp.rviz](file:///home/myungw00/PROJECT/bamboviz/results/rviz2_comparison/bamboviz_cmp.rviz)
-  - [rviz2_vs_bamboviz.png](file:///home/myungw00/PROJECT/bamboviz/results/rviz2_comparison/rviz2_vs_bamboviz.png)
+  - [rviz2_vs_bamboviz.csv](../../../results/rviz2_comparison/rviz2_vs_bamboviz.csv)
+  - [bamboviz_cmp.rviz](../../../results/rviz2_comparison/bamboviz_cmp.rviz)
+  - [rviz2_vs_bamboviz.png](../../../results/rviz2_comparison/rviz2_vs_bamboviz.png)
 
 ## 2. 정량 비교 결과 (`mean ± std`, `n = 3`)
 
@@ -40,7 +40,7 @@
 | Dynamic_1M_10Hz | 2.81× 느림 | **24.61×** | **1.96×** | **2.18×** |
 | Dynamic_1M_30Hz | 2.54× 느림 | **20.15×** | **1.85×** | **2.18×** |
 
-![RViz2 vs bamboviz](file:///home/myungw00/PROJECT/bamboviz/results/rviz2_comparison/rviz2_vs_bamboviz.png)
+![RViz2 vs bamboviz](../../../results/rviz2_comparison/rviz2_vs_bamboviz.png)
 
 ## 3. 공정성 및 해석상 주의사항 (중요)
 1. **Viewport 해상도 차이**: `--width 1280 --height 720` 인자를 전달했으나, 모든 `bamboviz_app` 로그에서 실제 렌더링 뷰포트는 **`2639×1515`** (~`4.00M px`, `1280×720`의 **4.34× 픽셀**)였음 (`bamboviz_cmp.rviz`는 `1280×720` 요청). 더 큰 뷰포트 조건에서도 `bamboviz`가 CPU와 RAM에서 큰 우위를 유지함.

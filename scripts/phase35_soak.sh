@@ -12,6 +12,7 @@ set -u
 
 DUR="${1:-1800}"   # Default: 30 minutes per soak scenario
 INTERVAL="${2:-5}" # Sample every 5 seconds
+ONLY="${3:-all}"   # Optional: idle | static_1m | dynamic_1m_10hz | kitti_seq07 | all
 
 run_soak() {
   local name="$1"; local pub_cmd="$2"; local app_args="$3"
@@ -74,17 +75,25 @@ run_soak() {
   echo "[soak] Completed $name (${DUR}s) -> $csv"
 }
 
-echo "=== Starting Phase 3.5 Soak Suite (duration=${DUR}s per scenario) ==="
-run_soak "idle" "" "--points 0 --width 1280 --height 720 --exact-size --collapse-sidebar"
-run_soak "static_1m" "" "--points 1000000 --width 1280 --height 720 --exact-size --collapse-sidebar"
-run_soak "dynamic_1m_10hz" \
-  "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_test_publisher --topic /soak_dyn --points 1000000 --rate 10 --mode preallocated --reliable --static-tf --duration $((DUR + 15))" \
-  "--ros-topic /soak_dyn --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
-if [[ -n "$KITTI_ROOT" && -d "$KITTI_ROOT/data_odometry_velodyne/sequences/07/velodyne" ]]; then
-  run_soak "kitti_seq07" \
-    "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_kitti_publisher --kitti-root $KITTI_ROOT --sequence 07 --topic /soak_kitti --speed 1.0 --loop --duration $((DUR + 15))" \
-    "--ros-topic /soak_kitti --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
-else
-  echo "[soak] Skipping kitti_seq07 (set KITTI_ROOT to enable)"
+echo "=== Starting Phase 3.6 Soak Suite (duration=${DUR}s, interval=${INTERVAL}s, only=${ONLY}) ==="
+if [[ "$ONLY" == "all" || "$ONLY" == "idle" ]]; then
+  run_soak "idle" "" "--points 0 --width 1280 --height 720 --exact-size --collapse-sidebar"
+fi
+if [[ "$ONLY" == "all" || "$ONLY" == "static_1m" ]]; then
+  run_soak "static_1m" "" "--points 1000000 --width 1280 --height 720 --exact-size --collapse-sidebar"
+fi
+if [[ "$ONLY" == "all" || "$ONLY" == "dynamic_1m_10hz" ]]; then
+  run_soak "dynamic_1m_10hz" \
+    "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_test_publisher --topic /soak_dyn --points 1000000 --rate 10 --mode preallocated --reliable --static-tf --duration $((DUR + 15))" \
+    "--ros-topic /soak_dyn --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
+fi
+if [[ "$ONLY" == "all" || "$ONLY" == "kitti_seq07" ]]; then
+  if [[ -n "$KITTI_ROOT" && -d "$KITTI_ROOT/data_odometry_velodyne/sequences/07/velodyne" ]]; then
+    run_soak "kitti_seq07" \
+      "source /opt/ros/jazzy/setup.bash && $ROOT/build/bamboviz_kitti_publisher --kitti-root $KITTI_ROOT --sequence 07 --topic /soak_kitti --speed 1.0 --loop --duration $((DUR + 15))" \
+      "--ros-topic /soak_kitti --fixed-frame map --qos reliable --width 1280 --height 720 --exact-size --collapse-sidebar --render-hz 60"
+  else
+    echo "[soak] Skipping kitti_seq07 (set KITTI_ROOT to enable)"
+  fi
 fi
 echo "=== SOAK SUITE COMPLETE ==="

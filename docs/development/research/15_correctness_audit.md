@@ -25,7 +25,7 @@
    - `bamboui_main.cpp`, `bench_ros2.cpp`: `uploaded == true`일 때만 `last_ros_seq`를 전진시켜 다음 프레임에서 자동 재시도
 
 ## 3. 자동 검증 결과 (`tests/test_correctness_audit.cpp`)
-로그: [`results/phase_3_5/correctness/correctness_audit.log`](../results/phase_3_5/correctness/correctness_audit.log)
+로그: [`results/phase_3_5/correctness/correctness_audit.log`](../../../results/phase_3_5/correctness/correctness_audit.log)
 
 | 검증 영역 | 시나리오 | 결과 |
 |---|---|---|

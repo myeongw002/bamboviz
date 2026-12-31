@@ -28,10 +28,10 @@
 - **`kitti_seq07` 기울기 해석 주의**: 전체 `[30..176 s]` 단순 선형 회귀 기울기(`+21.961 MiB/min` RSS, `+17.771 MiB/min` PSS, `fds 191 → 200`)는 `t = 140–145 s` 시점의 **인터랙티브 사이드바 펼침(`867×720`) 및 창 리사이즈(`1665×1478`, 픽셀 면적 2.7×)** 로 인한 스왑체인/뎁스 텍스처·아틀라스 1회 확장 때문이다(`/tmp/soak_bstats_kitti_seq07.csv` 타임라인으로 확인). 리사이즈 전·후 구간 모두 평탄하며, 누수가 아니다.
 - **종료 시 관찰 사항 (`pub_kitti_seq07.log`)**: `SIGTERM` 수신 시 `bamboviz_kitti_publisher`가 `rclcpp::exceptions::RCLError (guard condition context invalid)`를 출력하고 종료됨. 뷰어(`bamboviz_app`)는 정상 종료되었으나, 테스트 퍼블리셔의 시그널 종료 가드는 향후 정리 대상(Known Limitation)으로 기록한다.
 - Raw Data:
-  - [`results/phase_3_5/stability/soak_dynamic_1m_10hz.csv`](../results/phase_3_5/stability/soak_dynamic_1m_10hz.csv)
-  - [`results/phase_3_5/stability/soak_kitti_seq07.csv`](../results/phase_3_5/stability/soak_kitti_seq07.csv)
-  - [`results/phase_3_5/stability/soak_idle.csv`](../results/phase_3_5/stability/soak_idle.csv)
-  - [`results/phase_3_5/stability/soak_static_1m.csv`](../results/phase_3_5/stability/soak_static_1m.csv)
+  - [`results/phase_3_5/stability/soak_dynamic_1m_10hz.csv`](../../../results/phase_3_5/stability/soak_dynamic_1m_10hz.csv)
+  - [`results/phase_3_5/stability/soak_kitti_seq07.csv`](../../../results/phase_3_5/stability/soak_kitti_seq07.csv)
+  - [`results/phase_3_5/stability/soak_idle.csv`](../../../results/phase_3_5/stability/soak_idle.csv)
+  - [`results/phase_3_5/stability/soak_static_1m.csv`](../../../results/phase_3_5/stability/soak_static_1m.csv)
 
 ## 3. Sanitizer 검증 결과 (`ASan` / `UBSan` / `TSan`)
 
@@ -39,10 +39,10 @@
 
 | Sanitizer | 테스트 타깃 | 자체 코드 오류 | 외부 라이브러리 노이즈/필터 | 결과 | 로그 |
 |---|---|---:|---|---|---|
-| **ASan + UBSan** (`detect_leaks=1`) | `test_pointcloud2_parser` | **0건** | 없음 | **20/20 PASS** | [`asan.log`](../results/phase_3_5/stability/asan.log) |
-| **ASan + UBSan** (`detect_leaks=0`) | `test_ros2_integration` | **0건** | FastDDS/rclcpp 메모리 풀 분리 위해 `detect_leaks=0` 적용 | **11/11 PASS** | [`asan.log`](../results/phase_3_5/stability/asan.log) |
-| **TSan** (`second_deadlock_stack=1`) | `test_ros2_integration` | **0건** | `WARNING: ThreadSanitizer` **0건** | **11/11 PASS** | [`tsan.log`](../results/phase_3_5/stability/tsan.log) |
+| **ASan + UBSan** (`detect_leaks=1`) | `test_pointcloud2_parser` | **0건** | 없음 | **20/20 PASS** | [`asan.log`](../../../results/phase_3_5/stability/asan.log) |
+| **ASan + UBSan** (`detect_leaks=0`) | `test_ros2_integration` | **0건** | FastDDS/rclcpp 메모리 풀 분리 위해 `detect_leaks=0` 적용 | **11/11 PASS** | [`asan.log`](../../../results/phase_3_5/stability/asan.log) |
+| **TSan** (`second_deadlock_stack=1`) | `test_ros2_integration` | **0건** | `WARNING: ThreadSanitizer` **0건** | **11/11 PASS** | [`tsan.log`](../../../results/phase_3_5/stability/tsan.log) |
 
 - **미검증 범위**: GUI(`bamboviz_app`) 및 Dawn/Vulkan 드라이버 런타임에 대한 ASan/TSan 빌드, `test_ros2_integration`에서의 `detect_leaks=1` (FastDDS 정적 풀 분리 억제 파일 미작성). 컴파일 시 `dawn/webgpu_cpp.h`의 `-Wstrict-aliasing` 경고는 외부 헤더 기인이다.
 
-![Memory Usage Over Time](../results/phase_3_5/plots/15_memory_over_time.png)
+![Memory Usage Over Time](../../../results/phase_3_5/plots/15_memory_over_time.png)
