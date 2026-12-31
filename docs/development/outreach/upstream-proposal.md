@@ -18,8 +18,10 @@ Applications embedding custom WebGPU renderers (CAD, scientific/robotics visuali
 A minimal `CustomPaintSource` subclass (`ExternalDawnSurface`) or an extension to `NativeSurface` that provides:
 - `ExternalDawnContext` (non-owning `WGPUInstance`, `WGPUDevice`, `WGPUQueue`, `WGPUCommandEncoder`, `color_view`, optional `depth_view`, `width`, `height`, `device_generation`, `has_timestamp_query`, `adapter_name`, `backend`).
 - `RecordFn` (valid only inside the frame callback; must leave no pass open).
+- `PostSubmitFn` (reuses existing `CustomPaintSource::frame_complete()` invoked right after `m_queue.Submit()`, requiring zero changes to `renderer.cpp`).
 - `ShutdownFn` (invoked before BamboUI destroys the shared `WGPUDevice`).
-- `invalidate()` and a thread-safe `wake_main_loop()` (atomic flag + `glfwPostEmptyEvent()`).
+- `invalidate()`, `generation()`, and a thread-safe `wake_main_loop()` (atomic flag + `glfwPostEmptyEvent()`).
+- Fixed-grid pacing (`external_next_time`) so early loop wake-ups and unrelated UI repaints do not drift `paint_hz`.
 
 Alternative designs worth discussing:
 1. Extending `BAMBOO_NATIVE_MODE_GPU_COMMANDS` with `with_depth = true` and an explicit compute API instead of adding a new `CustomPaintKind`.

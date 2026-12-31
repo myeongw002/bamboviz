@@ -1,0 +1,3 @@
+[kitti_pub] seq=07 bins=1101 calib=1 times=1101 poses=1101 speed=1.00x loop=1 QoS=Reliable
+[INFO] [1798738727.975027014] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[kitti_pub] Done. frames=17520 actual_hz=9.63 avg_io_ms=0.22

@@ -1,5 +1,5 @@
 {
-  "current_phase": "benchmark:stress",
+  "current_phase": "soak:kitti_seq07",
   "benchmarks": {
     "main": {
       "done": 105,
@@ -20,5 +20,27 @@
       "updated_at": "2027-01-01T00:36:53+0900"
     }
   },
-  "updated_at": "2027-01-01T00:36:53+0900"
+  "updated_at": "2027-01-01T02:38:48+0900",
+  "soak": {
+    "idle": {
+      "status": "DONE",
+      "note": "actual=1809.22s",
+      "updated_at": "2027-01-01T01:07:24+0900"
+    },
+    "static_1m": {
+      "status": "DONE",
+      "note": "actual=1807.86s",
+      "updated_at": "2027-01-01T01:37:46+0900"
+    },
+    "dynamic_1m_10hz": {
+      "status": "DONE",
+      "note": "actual=1807.61s",
+      "updated_at": "2027-01-01T02:08:23+0900"
+    },
+    "kitti_seq07": {
+      "status": "DONE",
+      "note": "actual=1807.08s",
+      "updated_at": "2027-01-01T02:38:48+0900"
+    }
+  }
 }
