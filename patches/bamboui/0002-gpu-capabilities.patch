@@ -1,0 +1,67 @@
+diff --git a/src/gpu/dawn/context.cpp b/src/gpu/dawn/context.cpp
+index f06eef5..d66646a 100644
+--- a/src/gpu/dawn/context.cpp
++++ b/src/gpu/dawn/context.cpp
+@@ -247,6 +247,10 @@ bool Context::init_device(bool vsync_) {
+         dawn_features::append_supported_shared_features(adapter, device_features);
+         descriptor.requiredFeatures = device_features.data();
+         descriptor.requiredFeatureCount = device_features.size();
++        wgpu::Limits required_limits{};
++        if (dawn_features::build_high_buffer_limits(adapter, required_limits)) {
++            descriptor.requiredLimits = &required_limits;
++        }
+         WGPUDawnCacheDeviceDescriptor cache_desc{};
+         std::string cache_isolation_key;
+         if (setup_pipeline_cache(cache_desc, cache_isolation_key)) {
+diff --git a/src/gpu/dawn/shared_features.hpp b/src/gpu/dawn/shared_features.hpp
+index fde9d15..b9c0e2e 100644
+--- a/src/gpu/dawn/shared_features.hpp
++++ b/src/gpu/dawn/shared_features.hpp
+@@ -30,6 +30,7 @@ inline void append_supported_shared_features(const wgpu::Adapter& adapter,
+                                               std::vector<wgpu::FeatureName>& out) {
+     if (!adapter) return;
+     const wgpu::FeatureName candidates[] = {
++        wgpu::FeatureName::TimestampQuery,
+         wgpu::FeatureName::SharedTextureMemoryDmaBuf,
+         wgpu::FeatureName::SharedTextureMemoryEGLImage,
+         wgpu::FeatureName::SharedFenceSyncFD,
+@@ -45,4 +46,24 @@ inline void append_supported_shared_features(const wgpu::Adapter& adapter,
+     }
+ }
+ 
++// Raises buffer limits up to the adapter ceiling (capped reasonably) so large
++// GPU storage buffers such as 10M-point clouds work without wrapper rejections.
++inline bool build_high_buffer_limits(const wgpu::Adapter& adapter, wgpu::Limits& out) {
++    if (!adapter) return false;
++    wgpu::Limits supported{};
++    if (adapter.GetLimits(&supported) != wgpu::Status::Success) return false;
++    out = wgpu::Limits{};
++    constexpr uint64_t kDesiredStorageBinding = 512ull * 1024ull * 1024ull;
++    constexpr uint64_t kDesiredMaxBuffer = 1024ull * 1024ull * 1024ull;
++    out.maxStorageBufferBindingSize =
++        supported.maxStorageBufferBindingSize < kDesiredStorageBinding
++            ? supported.maxStorageBufferBindingSize
++            : kDesiredStorageBinding;
++    out.maxBufferSize =
++        supported.maxBufferSize < kDesiredMaxBuffer
++            ? supported.maxBufferSize
++            : kDesiredMaxBuffer;
++    return true;
++}
++
+ } // namespace bamboo::gpu::dawn_features
+diff --git a/src/gpu/device.cpp b/src/gpu/device.cpp
+index 1a53c5c..8d196bd 100644
+--- a/src/gpu/device.cpp
++++ b/src/gpu/device.cpp
+@@ -46,6 +46,10 @@ bool request_device(wgpu::Instance& instance, wgpu::Adapter& adapter, wgpu::Devi
+     dawn_features::append_supported_shared_features(adapter, device_features);
+     descriptor.requiredFeatures = device_features.data();
+     descriptor.requiredFeatureCount = device_features.size();
++    wgpu::Limits required_limits{};
++    if (dawn_features::build_high_buffer_limits(adapter, required_limits)) {
++        descriptor.requiredLimits = &required_limits;
++    }
+     descriptor.SetUncapturedErrorCallback(
+         [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message) {
+             BAMBOO_ERROR("gpu: device error (%d): %s", int(type),

@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr const char* kCubeWGSL = R"WGSL(@CUBE_WGSL_CONTENT@)WGSL";

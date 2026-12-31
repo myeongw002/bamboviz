@@ -1,0 +1,25 @@
+diff --git a/include/bamboo/core/app.hpp b/include/bamboo/core/app.hpp
+index dc319d9..4251ed8 100644
+--- a/include/bamboo/core/app.hpp
++++ b/include/bamboo/core/app.hpp
+@@ -54,6 +54,7 @@ struct WindowOptions {
+     // uses mailbox when offered: it never tears, and FIFO can block the UI while
+     // the window is hidden.
+     bool vsync = false;
++    bool scale_to_monitor = true;
+     bool native_titlebar = true; // false = frameless window (custom titlebar)
+     // Minimum/maximum window size; 0 = no limit in any field (see
+     // WindowSizeLimits). Defaults keep the historical 320x200 frameless floor.
+diff --git a/src/core/app.cpp b/src/core/app.cpp
+index 40f8605..40f0117 100644
+--- a/src/core/app.cpp
++++ b/src/core/app.cpp
+@@ -4100,7 +4103,7 @@ int App::run(const WindowOptions& options, const Theme& theme,
+         return 1;
+     }
+     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+-    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
++    glfwWindowHint(GLFW_SCALE_TO_MONITOR, options.scale_to_monitor ? GLFW_TRUE : GLFW_FALSE);
+     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+     glfwWindowHint(GLFW_DECORATED, options.native_titlebar ? GLFW_TRUE : GLFW_FALSE);
+     // Build, lay out and present the first frame before the window is mapped.
