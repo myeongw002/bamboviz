@@ -1,0 +1,4 @@
+[kitti_pub] seq=07 bins=1101 calib=1 times=1101 poses=1101 speed=1.00x loop=1 QoS=Reliable
+[INFO] [1798712640.146994425] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+terminate called after throwing an instance of 'rclcpp::exceptions::RCLError'
+  what():  failed to create guard condition: the given context is not valid, either rcl_init() was not called or rcl_shutdown() was called., at ./src/rcl/guard_condition.c:67

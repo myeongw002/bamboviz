@@ -1,0 +1,15 @@
+=== TSan Verification Log (2026-12-31T19:16:25+09:00) ===
+[WARN] [1798712185.932217346] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+[PASS] Ros2Bridge init
+[PASS] Topic discovery finds PointCloud2 topic
+[PASS] QoS incompatibility detected — INCOMPATIBLE: Publisher is BestEffort, Sub is Reliable
+[PASS] Subscribe with Auto QoS
+[PASS] Received & processed PointCloud2 snapshot
+[PASS] Snapshot used Direct Path
+[PASS] TF2 lookup succeeded — OK (Exact Stamp)
+[PASS] TF2 matrix translation exact (5.0, -2.0, 1.5)
+[PASS] Malformed PointCloud2 safely rejected — invalid=1
+[PASS] Re-subscribe after unsubscribe succeeds
+[PASS] Clean ROS2 bridge shutdown
+
+Total ROS2 integration failures: 0

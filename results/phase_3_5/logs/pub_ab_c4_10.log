@@ -1,0 +1,4 @@
+[pub] Generated synthetic LiDAR cloud: 1000000 points
+[pub] mode=preallocated gen=25.81ms topic=/ablation_pts pts=1000000 rate=10.0Hz QoS=Reliable/Volatile TF=Dynamic once=0 beacon=0
+[INFO] [1798709758.693183797] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[pub] Done. published=114 actual_hz=10.00 avg_pub_ms=2.146 max_pub_ms=4.667 deadline_miss=0

@@ -69,7 +69,8 @@ add_library(bamboviz_render STATIC
     src/gpu/gpu_context.cpp
     src/gpu/point_cloud_buffer.cpp
     src/render/scene_renderer.cpp
-    src/profiling/profiler.cpp)
+    src/profiling/profiler.cpp
+    src/profiling/pipeline_tracker.cpp)
 target_include_directories(bamboviz_render
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -139,12 +140,18 @@ if(BAMBOVIZ_BUILD_BENCHMARKS)
     add_executable(bamboviz_bench_phase25 benchmarks/bench_phase25.cpp)
     target_link_libraries(bamboviz_bench_phase25 PRIVATE bamboviz_render dawn::webgpu_dawn)
 
+    add_executable(bamboviz_bench_phase35_buffers benchmarks/bench_phase35_buffers.cpp)
+    target_link_libraries(bamboviz_bench_phase35_buffers PRIVATE bamboviz_render dawn::webgpu_dawn)
+
     if(BAMBOVIZ_ENABLE_ROS2)
         add_executable(bamboviz_test_publisher benchmarks/ros2_test_publisher.cpp)
         target_link_libraries(bamboviz_test_publisher PRIVATE bamboviz_ros2)
 
         add_executable(bamboviz_ros2_bench benchmarks/bench_ros2.cpp)
         target_link_libraries(bamboviz_ros2_bench PRIVATE bamboviz_ros2 dawn::webgpu_dawn)
+
+        add_executable(bamboviz_kitti_publisher benchmarks/kitti_sequence_publisher.cpp)
+        target_link_libraries(bamboviz_kitti_publisher PRIVATE bamboviz_ros2)
     endif()
 endif()
 
@@ -163,5 +170,9 @@ if(BAMBOVIZ_BUILD_TESTS)
         add_executable(test_ros2_integration tests/test_ros2_integration.cpp)
         target_link_libraries(test_ros2_integration PRIVATE bamboviz_ros2)
         add_test(NAME ros2_integration COMMAND test_ros2_integration)
+
+        add_executable(test_correctness_audit tests/test_correctness_audit.cpp)
+        target_link_libraries(test_correctness_audit PRIVATE bamboviz_ros2 dawn::webgpu_dawn)
+        add_test(NAME correctness_audit COMMAND test_correctness_audit)
     endif()
 endif()

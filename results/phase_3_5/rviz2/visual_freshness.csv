@@ -1,0 +1,3 @@
+app,rate_hz,captures,unique_visual_hashes,duration_s,observed_hz
+bamboviz,10,40,8,9.18,0.87
+rviz2,10,40,27,281.29,0.10

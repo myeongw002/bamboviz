@@ -1,0 +1,35 @@
+=== Part 1: TF2 Policies & 12 Edge-Case Scenarios ===
+[PASS] Ros2Bridge init
+[PASS] TF #1 Static TF exact — OK (Exact Stamp)
+[PASS] TF #2 Dynamic TF exact interpolation (x=5.0) — OK (Exact Stamp)
+[PASS] TF #3 Missing TF rejected & marked stale (no Identity leak) — REJECTED (MissingTransform): "nonexistent_frame" passed to lookupTransform argument source_frame does not exist. 
+[PASS] TF #4 Delayed TF resolved via BoundedWait & auto-recovered — OK (Exact Stamp)
+[PASS] TF #5 Future Extrapolation rejected & classified — ExtrapolationFuture
+[PASS] TF #6 Past Extrapolation rejected & classified — ExtrapolationPast
+[PASS] TF #7 LatestFallback opt-in flagged explicitly — FALLBACK (Latest TF)
+[PASS] TF #8 Invalid frame_id rejected — InvalidFrameId
+[PASS] TF #9 Empty frame_id rejected — EmptyFrameId
+[PASS] TF #10 Fixed Frame change chain (odom->map->static_sensor) — OK (Exact Stamp)
+[PASS] TF #11 TF publisher restart & automatic recovery — OK (Exact Stamp)
+[PASS] TF #12 Clock jump / sim time consistency — OK (Exact Stamp)
+
+=== Part 2: Topic Switching & Epoch Fencing ===
+[PASS] Epoch fencing: zero Topic A snapshots after switching to Topic B — got_b=5
+Warning: maxDynamicUniformBuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit.
+Warning: maxDynamicStorageBuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit.
+
+=== Part 3: Atomic ActiveCloudState & GPU Readback ===
+[PASS] GPU init
+[PASS] Renderer init
+[PASS] Commit Cloud A (RED at origin)
+[PASS] GPU Readback Cloud A shows RED only — red=2454 blue=0
+[PASS] Fault: Busy skip preserves Cloud A + Transform A (no Cloud A + Transform B) — seq=101 red=2454
+[PASS] Fault: Alloc failure preserves Cloud A + Transform A — seq=101 red=2454
+[PASS] Fault: BindGroup failure preserves Cloud A + Transform A — seq=101 red=2454
+[PASS] Fault: Invalid layout rejected, Cloud A preserved
+[PASS] Commit Cloud B (BLUE at x=10, TF=-10)
+[PASS] GPU Readback Cloud B + TF B aligned at origin (CPU/TF/GPU match) — red=0 blue=2454
+[PASS] CPU vs GPU shader transform alignment (<1e-4)
+[PASS] Zero WebGPU validation errors during fault injection
+
+Total correctness audit failures: 0

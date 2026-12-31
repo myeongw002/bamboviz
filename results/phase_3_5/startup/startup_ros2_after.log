@@ -1,0 +1,12 @@
+[bamboviz_app] First frame: 256.51 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 60 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 0
+[bamboo INFO ] Startup: 255.9 ms (total 280.6) · glfw 12.5 · text 0.4 · components 0.1 · build 0.3 · layout 38.4 · gpu 159.3 (device 103.1 ∥ surface 96.2 · pipelines 13.3) · draw 31.8
+[bamboviz_app] First valid cloud: 422.61 ms | Points: 1000000
+[bamboviz_app] First frame: 206.74 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 60 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 0
+[bamboo INFO ] Startup: 208.6 ms (total 235.2) · glfw 12.7 · text 0.3 · components 0.1 · build 0.2 · layout 35.9 · gpu 112.3 (device 97.0 ∥ surface 52.3 · pipelines 13.7) · draw 28.1
+[bamboviz_app] First frame: 196.07 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 60 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 0
+[bamboo INFO ] Startup: 199.0 ms (total 225.9) · glfw 10.8 · text 0.5 · components 0.1 · build 0.2 · layout 34.7 · gpu 105.3 (device 95.3 ∥ surface 45.3 · pipelines 12.6) · draw 28.0
+[bamboviz_app] First frame: 259.22 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 60 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 0
+[bamboo INFO ] Startup: 258.7 ms (total 290.9) · glfw 11.0 · text 0.3 · components 0.1 · build 0.2 · layout 36.9 · gpu 161.7 (device 97.8 ∥ surface 101.7 · pipelines 12.2) · draw 29.3
+[bamboviz_app] First frame: 248.30 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 60 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 248.30 ms | Points: 1000000
+[bamboo INFO ] Startup: 254.4 ms (total 279.6) · glfw 11.7 · text 0.3 · components 0.1 · build 0.2 · layout 36.5 · gpu 156.2 (device 97.6 ∥ surface 96.5 · pipelines 12.4) · draw 30.0

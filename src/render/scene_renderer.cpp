@@ -183,6 +183,7 @@ void SceneRenderer::shutdown() {
     instance_ = nullptr;
     initialized_ = false;
     pc_bg_generation_ = 0;
+    active_state_ = ActiveCloudState{};
 }
 
 bool SceneRenderer::create_pipelines(std::string* error) {
@@ -396,11 +397,13 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     return true;
 }
 
-void SceneRenderer::rebuild_point_bind_group() {
-    wgpu::Buffer buf = pc_buffer_.active_buffer();
-    if (!buf) {
-        pc_bg_ = nullptr;
-        return;
+wgpu::BindGroup SceneRenderer::create_point_bind_group(wgpu::Buffer buf, uint64_t capacity_bytes) {
+    if (force_next_bg_fail_) {
+        force_next_bg_fail_ = false;
+        return nullptr;
+    }
+    if (!buf || capacity_bytes == 0) {
+        return nullptr;
     }
     wgpu::BindGroupEntry entries[2]{};
     entries[0].binding = 0;
@@ -408,15 +411,14 @@ void SceneRenderer::rebuild_point_bind_group() {
     entries[0].size = sizeof(PointUniforms);
     entries[1].binding = 1;
     entries[1].buffer = buf;
-    entries[1].size = pc_buffer_.capacity_bytes();
+    entries[1].size = capacity_bytes;
 
     wgpu::BindGroupDescriptor desc{};
     desc.label = "bamboviz pc bindgroup";
     desc.layout = pc_bgl_;
     desc.entryCount = 2;
     desc.entries = entries;
-    pc_bg_ = device_.CreateBindGroup(&desc);
-    pc_bg_generation_ = pc_buffer_.generation();
+    return device_.CreateBindGroup(&desc);
 }
 
 void SceneRenderer::poll_async_buffers() {
@@ -424,41 +426,118 @@ void SceneRenderer::poll_async_buffers() {
 }
 
 void SceneRenderer::set_point_cloud_transform(const std::array<float, 16>& model_col_major) {
-    pc_model_matrix_ = model_col_major;
+    if (active_state_.valid) {
+        active_state_.tf_matrix = model_col_major;
+    }
 }
 
 void SceneRenderer::set_buffer_strategy(BufferStrategy strategy) {
     pc_buffer_.set_strategy(strategy);
 }
 
+void SceneRenderer::clear_active_cloud() {
+    active_state_ = ActiveCloudState{};
+    pc_bg_ = nullptr;
+    pc_bg_generation_ = 0;
+}
+
+bool SceneRenderer::commit_point_cloud(std::span<const uint8_t> bytes,
+                                       const ActiveCloudState& candidate,
+                                       BufferStrategy strategy,
+                                       bool* out_uploaded,
+                                       bool* out_alloc_failed) {
+    if (out_uploaded) *out_uploaded = false;
+    if (out_alloc_failed) *out_alloc_failed = false;
+    if (!initialized_) return false;
+
+    // Validate candidate before touching ANY GPU state or active_state_.
+    if (!candidate.valid || bytes.empty() || candidate.layout.point_count == 0 ||
+        candidate.layout.stride_bytes < 12 || (candidate.layout.stride_bytes % 4) != 0) {
+        ++upload_failure_count_;
+        return false;
+    }
+    const uint64_t min_bytes = uint64_t(candidate.layout.point_count) * uint64_t(candidate.layout.stride_bytes);
+    if (bytes.size() < min_bytes) {
+        ++upload_failure_count_;
+        return false;
+    }
+    // Check field offsets fit inside stride.
+    if (candidate.layout.x_byte_offset + 4 > candidate.layout.stride_bytes ||
+        candidate.layout.y_byte_offset + 4 > candidate.layout.stride_bytes ||
+        candidate.layout.z_byte_offset + 4 > candidate.layout.stride_bytes) {
+        ++upload_failure_count_;
+        return false;
+    }
+
+    pc_buffer_.set_strategy(strategy);
+
+    bool uploaded = false;
+    bool alloc_failed = false;
+    const bool handle_changed = pc_buffer_.upload(bytes, 0, &uploaded, &alloc_failed);
+    if (out_alloc_failed) *out_alloc_failed = alloc_failed;
+    if (!uploaded) {
+        // Leave active_state_ and pc_bg_ completely untouched!
+        if (alloc_failed) ++upload_failure_count_;
+        return false;
+    }
+
+    wgpu::BindGroup next_bg = pc_bg_;
+    if (handle_changed || !next_bg || pc_bg_generation_ != pc_buffer_.generation()) {
+        next_bg = create_point_bind_group(pc_buffer_.active_buffer(), pc_buffer_.capacity_bytes());
+        if (!next_bg) {
+            // Bind group creation failed — DO NOT swap active_state_ or pc_bg_!
+            ++upload_failure_count_;
+            return false;
+        }
+    }
+
+    // Atomic swap of GPU bind group + logical cloud state (bytes, layout, TF, identity).
+    pc_bg_ = std::move(next_bg);
+    pc_bg_generation_ = pc_buffer_.generation();
+    active_state_ = candidate;
+    active_state_.upload_generation = pc_buffer_.generation();
+    active_state_.valid = true;
+    if (out_uploaded) *out_uploaded = true;
+    return true;
+}
+
 bool SceneRenderer::set_point_cloud(const SyntheticCloud& cloud,
                                     BufferStrategy strategy,
                                     bool* out_uploaded) {
-    return set_point_cloud_raw(cloud.bytes, synthetic_to_layout(cloud), strategy, out_uploaded);
+    ActiveCloudState st{};
+    st.sequence_id = active_state_.sequence_id + 1;
+    st.source_topic = "synthetic";
+    st.source_frame = "map";
+    st.fixed_frame = "map";
+    st.layout = synthetic_to_layout(cloud);
+    st.tf_matrix = active_state_.valid ? active_state_.tf_matrix : OrbitCamera::identity_matrix();
+    st.valid = (cloud.point_count > 0 && !cloud.bytes.empty());
+    if (!st.valid) {
+        clear_active_cloud();
+        if (out_uploaded) *out_uploaded = false;
+        return true;
+    }
+    return commit_point_cloud(cloud.bytes, st, strategy, out_uploaded, nullptr);
 }
 
 bool SceneRenderer::set_point_cloud_raw(std::span<const uint8_t> bytes,
                                         const GpuPointLayoutDesc& layout,
                                         BufferStrategy strategy,
                                         bool* out_uploaded) {
-    if (out_uploaded) *out_uploaded = false;
-    if (!initialized_) return false;
-    pc_buffer_.set_strategy(strategy);
     if (bytes.empty() || layout.point_count == 0) {
-        layout_desc_ = layout;
+        clear_active_cloud();
+        if (out_uploaded) *out_uploaded = false;
         return true;
     }
-
-    bool uploaded = false;
-    const bool changed = pc_buffer_.upload(bytes, 0, &uploaded);
-    if (uploaded) {
-        layout_desc_ = layout;
-    }
-    if (out_uploaded) *out_uploaded = uploaded;
-    if (changed || !pc_bg_ || pc_bg_generation_ != pc_buffer_.generation()) {
-        rebuild_point_bind_group();
-    }
-    return bool(pc_bg_);
+    ActiveCloudState st{};
+    st.sequence_id = active_state_.sequence_id + 1;
+    st.source_topic = active_state_.source_topic;
+    st.source_frame = active_state_.source_frame;
+    st.fixed_frame = active_state_.fixed_frame;
+    st.tf_matrix = active_state_.valid ? active_state_.tf_matrix : OrbitCamera::identity_matrix();
+    st.layout = layout;
+    st.valid = true;
+    return commit_point_cloud(bytes, st, strategy, out_uploaded, nullptr);
 }
 
 bool SceneRenderer::render(wgpu::CommandEncoder encoder,
@@ -483,13 +562,14 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
     queue_.WriteBuffer(lines_uniform_buf_, 0, &lu, sizeof(lu));
     uniform_bytes += sizeof(lu);
 
+    const auto& ld = active_state_.layout;
     // Resolve color field metadata for shader without re-uploading point cloud buffer.
     GpuPointFieldInfo f{};
     switch (settings.color_mode) {
-        case ColorMode::Intensity: f = layout_desc_.intensity; break;
-        case ColorMode::Reflectivity: f = layout_desc_.reflectivity; break;
-        case ColorMode::RGB: f = layout_desc_.rgb; break;
-        case ColorMode::Ring: f = layout_desc_.ring; break;
+        case ColorMode::Intensity: f = ld.intensity; break;
+        case ColorMode::Reflectivity: f = ld.reflectivity; break;
+        case ColorMode::RGB: f = ld.rgb; break;
+        case ColorMode::Ring: f = ld.ring; break;
         default: break;
     }
 
@@ -506,11 +586,11 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
     float max_v = settings.manual_max;
     if (settings.auto_range) {
         if (settings.color_mode == ColorMode::HeightZ) {
-            min_v = layout_desc_.min_z;
-            max_v = layout_desc_.max_z;
+            min_v = ld.min_z;
+            max_v = ld.max_z;
         } else if (settings.color_mode == ColorMode::Distance) {
             min_v = 0.0f;
-            max_v = std::max(1.0f, layout_desc_.max_dist);
+            max_v = std::max(1.0f, ld.max_dist);
         } else if (f.present) {
             min_v = f.auto_min;
             max_v = std::max(f.auto_min + 0.001f, f.auto_max);
@@ -519,15 +599,15 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
 
     PointUniforms pcu{};
     std::memcpy(pcu.view_proj, vp.data(), 64);
-    std::memcpy(pcu.model, pc_model_matrix_.data(), 64);
+    std::memcpy(pcu.model, active_state_.tf_matrix.data(), 64);
     pcu.viewport_size[0] = float(width);
     pcu.viewport_size[1] = float(height);
     pcu.point_size_px = settings.point_size_px;
-    pcu.point_count = layout_desc_.point_count;
-    pcu.stride_words = std::max(1u, layout_desc_.stride_bytes / 4u);
-    pcu.x_word = layout_desc_.x_byte_offset / 4u;
-    pcu.y_word = layout_desc_.y_byte_offset / 4u;
-    pcu.z_word = layout_desc_.z_byte_offset / 4u;
+    pcu.point_count = active_state_.valid ? ld.point_count : 0u;
+    pcu.stride_words = std::max(1u, ld.stride_bytes / 4u);
+    pcu.x_word = ld.x_byte_offset / 4u;
+    pcu.y_word = ld.y_byte_offset / 4u;
+    pcu.z_word = ld.z_byte_offset / 4u;
     pcu.color_word = f.present ? (f.byte_offset / 4u) : 0u;
     pcu.color_byte_off = f.present ? (f.byte_offset & 3u) : 0u;
     pcu.color_mode = uint32_t(settings.color_mode);
@@ -596,15 +676,15 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
         }
     }
 
-    if (settings.show_point_cloud && layout_desc_.point_count > 0 && pc_bg_) {
+    if (settings.show_point_cloud && active_state_.valid && ld.point_count > 0 && pc_bg_) {
         pass.SetBindGroup(0, pc_bg_);
         if (settings.point_mode == PointRenderMode::PointList) {
             pass.SetPipeline(pc_pointlist_pipeline_);
-            pass.Draw(layout_desc_.point_count, 1, 0, 0);
+            pass.Draw(ld.point_count, 1, 0, 0);
             ++draws;
         } else {
             pass.SetPipeline(pc_quad_pipeline_);
-            pass.Draw(6, layout_desc_.point_count, 0, 0);
+            pass.Draw(6, ld.point_count, 0, 0);
             ++draws;
         }
     }
@@ -625,7 +705,7 @@ bool SceneRenderer::render(wgpu::CommandEncoder encoder,
         out_stats->buffer_allocations_total = pc_buffer_.total_allocations();
         out_stats->busy_skipped_uploads = pc_buffer_.busy_skipped_uploads();
         out_stats->draw_calls = draws;
-        out_stats->point_count = layout_desc_.point_count;
+        out_stats->point_count = active_state_.valid ? ld.point_count : 0u;
     }
     pc_buffer_.reset_frame_counters();
     return true;

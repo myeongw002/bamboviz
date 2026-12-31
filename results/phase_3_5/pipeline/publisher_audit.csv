@@ -1,0 +1,10 @@
+mode,sub_type,points,target_hz,published,actual_hz,avg_pub_ms,max_pub_ms,deadline_miss,pub_cpu_pct,pub_rss_mb
+legacy,no_sub,1000000,10,60,10.00,0.888,3.915,0,2.00,75.4
+legacy,no_sub,1000000,30,180,30.00,0.779,4.014,0,5.00,75.4
+legacy,minimal_sub,1000000,30,180,30.00,2.362,3.497,0,10.75,76.1
+preallocated,no_sub,1000000,10,60,10.00,0.944,3.436,0,1.00,75.4
+preallocated,no_sub,1000000,30,180,30.00,0.858,3.200,0,3.00,75.4
+preallocated,minimal_sub,1000000,30,180,30.00,2.323,4.038,0,7.75,76.2
+mutated,no_sub,1000000,10,60,10.00,0.898,3.151,0,1.00,75.3
+mutated,no_sub,1000000,30,180,30.00,0.952,3.127,0,3.50,75.4
+mutated,minimal_sub,1000000,30,180,30.00,2.240,4.031,0,7.50,76.2

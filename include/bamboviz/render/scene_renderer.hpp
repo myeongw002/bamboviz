@@ -91,6 +91,26 @@ struct RenderSettings {
     BufferStrategy buffer_strategy = BufferStrategy::PersistentWriteBuffer;
 };
 
+// Atomic logical render state binding cloud bytes, layout, TF, and identity together.
+// Never partially updated: swapped only after GPU upload & bind group creation succeed.
+struct ActiveCloudState {
+    uint64_t sequence_id = 0;
+    uint64_t subscription_epoch = 0;
+    uint64_t upload_generation = 0;
+    int64_t msg_stamp_ns = 0;
+    std::string source_topic{};
+    std::string source_frame{};
+    std::string fixed_frame{};
+    std::array<float, 16> tf_matrix{
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+    };
+    GpuPointLayoutDesc layout{};
+    bool valid = false;
+};
+
 struct FrameRenderStats {
     double encode_cpu_ms = 0.0;
     double upload_cpu_ms = 0.0;
@@ -138,6 +158,16 @@ public:
     [[nodiscard]] wgpu::Device device() const { return device_; }
     [[nodiscard]] uint64_t validation_error_count() const { return validation_error_count_; }
 
+    // Atomic commit: binds cloud buffer, layout, TF matrix, and identity as a single unit.
+    // On ANY failure (busy skip, alloc failure, invalid layout, bind group failure), the
+    // previous active_state_, layout_desc_, pc_model_matrix_, and pc_bg_ stay untouched.
+    bool commit_point_cloud(std::span<const uint8_t> bytes,
+                            const ActiveCloudState& candidate,
+                            BufferStrategy strategy = BufferStrategy::SyncStagingDoubleBuffer,
+                            bool* out_uploaded = nullptr,
+                            bool* out_alloc_failed = nullptr);
+    void clear_active_cloud();
+
     // Upload synthetic cloud or raw ROS2-decoded cloud (zero re-upload on camera/TF/color change).
     bool set_point_cloud(const SyntheticCloud& cloud,
                          BufferStrategy strategy = BufferStrategy::PersistentWriteBuffer,
@@ -149,6 +179,11 @@ public:
     void poll_async_buffers();
     void set_point_cloud_transform(const std::array<float, 16>& model_col_major);
     void set_buffer_strategy(BufferStrategy strategy);
+
+    // Test hooks for deterministic fault injection (do not use in production paths).
+    void set_force_next_upload_fail(bool v) { pc_buffer_.set_force_next_fail(v); }
+    void set_force_next_upload_busy(bool v) { pc_buffer_.set_force_next_busy(v); }
+    void set_force_next_bindgroup_fail(bool v) { force_next_bg_fail_ = v; }
 
     bool render(wgpu::CommandEncoder encoder,
                 wgpu::TextureView color_view,
@@ -167,13 +202,21 @@ public:
     ComputeTestResult run_compute_verification(const StandaloneGpuContext& ctx);
 
     [[nodiscard]] uint64_t total_buffer_allocations() const { return pc_buffer_.total_allocations(); }
+    [[nodiscard]] uint64_t buffer_recreations() const { return pc_buffer_.buffer_recreations(); }
+    [[nodiscard]] uint64_t upload_attempts() const { return pc_buffer_.upload_attempts(); }
+    [[nodiscard]] uint64_t successful_uploads() const { return pc_buffer_.successful_uploads(); }
     [[nodiscard]] uint64_t busy_skipped_uploads() const { return pc_buffer_.busy_skipped_uploads(); }
-    [[nodiscard]] uint32_t point_count() const { return layout_desc_.point_count; }
-    [[nodiscard]] const GpuPointLayoutDesc& layout_desc() const { return layout_desc_; }
+    [[nodiscard]] uint64_t allocation_failures() const { return pc_buffer_.allocation_failures(); }
+    [[nodiscard]] uint64_t upload_failure_count() const { return upload_failure_count_; }
+    [[nodiscard]] uint32_t active_gpu_buffer_count() const { return pc_buffer_.active_buffer_count(); }
+    [[nodiscard]] uint64_t pending_gpu_callback_count() const { return pc_buffer_.pending_callback_count(); }
+    [[nodiscard]] uint32_t point_count() const { return active_state_.valid ? active_state_.layout.point_count : 0u; }
+    [[nodiscard]] const GpuPointLayoutDesc& layout_desc() const { return active_state_.layout; }
+    [[nodiscard]] const ActiveCloudState& active_cloud_state() const { return active_state_; }
 
 private:
     bool create_pipelines(std::string* error);
-    void rebuild_point_bind_group();
+    wgpu::BindGroup create_point_bind_group(wgpu::Buffer buf, uint64_t capacity_bytes);
 
     bool initialized_ = false;
     wgpu::Instance instance_{};
@@ -204,13 +247,9 @@ private:
     wgpu::ComputePipeline filter_pipeline_{};
     wgpu::BindGroupLayout filter_bgl_{};
 
-    std::array<float, 16> pc_model_matrix_{
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-    };
-    GpuPointLayoutDesc layout_desc_{};
+    ActiveCloudState active_state_{};
+    uint64_t upload_failure_count_ = 0;
+    bool force_next_bg_fail_ = false;
 
     GpuTimer gpu_timer_{};
     uint64_t validation_error_count_ = 0;

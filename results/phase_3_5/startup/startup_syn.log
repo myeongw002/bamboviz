@@ -1,0 +1,17 @@
+[bamboviz_app] First frame: 405.68 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 405.68 ms | Points: 1000000
+[bamboo INFO ] Startup: 280.0 ms (total 446.7) · glfw 12.5 · text 0.3 · components 0.1 · build 0.2 · layout 36.9 · gpu 169.6 (device 97.7 ∥ surface 109.2 · pipelines 14.0) · draw 30.2
+[bamboviz_app smoke] Completed 3 frames (fps=58.9, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 415.05 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 415.05 ms | Points: 1000000
+[bamboo INFO ] Startup: 283.0 ms (total 457.5) · glfw 13.5 · text 0.3 · components 0.1 · build 0.2 · layout 40.0 · gpu 167.4 (device 106.0 ∥ surface 104.5 · pipelines 12.9) · draw 33.6
+[bamboviz_app smoke] Completed 3 frames (fps=41.9, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 410.50 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 410.50 ms | Points: 1000000
+[bamboo INFO ] Startup: 285.0 ms (total 458.9) · glfw 15.4 · text 0.3 · components 0.1 · build 0.2 · layout 38.3 · gpu 162.6 (device 105.2 ∥ surface 100.8 · pipelines 12.6) · draw 41.5
+[bamboviz_app smoke] Completed 3 frames (fps=41.0, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 415.14 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 415.14 ms | Points: 1000000
+[bamboo INFO ] Startup: 285.6 ms (total 456.2) · glfw 12.9 · text 0.3 · components 0.1 · build 0.2 · layout 38.3 · gpu 173.9 (device 106.1 ∥ surface 107.5 · pipelines 13.8) · draw 33.7
+[bamboviz_app smoke] Completed 3 frames (fps=66.2, vp=867x720). Clean exit.
+malloc_consolidate(): unaligned fastbin chunk detected

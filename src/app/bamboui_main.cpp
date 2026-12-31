@@ -14,8 +14,10 @@
 #include <dawn/webgpu_cpp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -26,6 +28,11 @@
 using namespace bamboo;
 
 namespace {
+
+std::atomic<bool> g_stop_requested{false};
+void on_sigterm(int) {
+    g_stop_requested.store(true, std::memory_order_release);
+}
 
 enum class DataSourceMode : uint8_t {
     Synthetic = 0,
@@ -41,20 +48,41 @@ struct SectionOpen {
     bool settings = true;
 };
 
+bamboviz::BufferStrategy parse_strategy(const std::string& s) {
+    if (s == "persistent") return bamboviz::BufferStrategy::PersistentWriteBuffer;
+    if (s == "sync2") return bamboviz::BufferStrategy::SyncStagingDoubleBuffer;
+    if (s == "sync3") return bamboviz::BufferStrategy::SyncStagingTripleBuffer;
+    if (s == "async2") return bamboviz::BufferStrategy::AsyncStagingDoubleBuffer;
+    if (s == "async3") return bamboviz::BufferStrategy::AsyncStagingTripleBuffer;
+    return bamboviz::BufferStrategy::SyncStagingDoubleBuffer;
+}
+
+struct StartupMilestones {
+    double t_cli_ms = 0.0;
+    double t_ros_init_ms = 0.0;
+    double t_cloud_prep_ms = 0.0;
+    double t_app_enter_ms = 0.0;
+    double t_first_frame_ms = 0.0;
+    double t_first_valid_cloud_ms = -1.0;
+};
+
 struct AppState {
     std::shared_ptr<gpu::ExternalDawnSurface> surface = std::make_shared<gpu::ExternalDawnSurface>();
     bamboviz::SceneRenderer renderer{};
     bamboviz::OrbitCamera camera{};
     bamboviz::RenderSettings settings{};
     bamboviz::SyntheticCloud cloud{};
-    bool cloud_dirty = true;
+    bool cloud_dirty = false;
     uint32_t point_count = 1'000'000;
     bamboviz::PointLayout layout = bamboviz::PointLayout::XYZI;
     bamboviz::PointDistribution dist = bamboviz::PointDistribution::LiDARRadial;
     bool continuous_orbit = false;
+    float orbit_deg_per_frame = 0.45f;
     bool dynamic_update = false;
     uint32_t win_width = 1600;
     uint32_t win_height = 960;
+    bool exact_size = false;
+    float render_hz = 60.0f;
     uint32_t vp_width = 0;
     uint32_t vp_height = 0;
 
@@ -67,7 +95,7 @@ struct AppState {
     float sidebar_width_base = 400.0f;
     bool resizing_sidebar = false;
     float resize_start_x = 0.0f;
-    float resize_start_w = 360.0f;
+    float resize_start_w = 400.0f;
     SectionOpen sec{};
 
     // Input state for 3D viewport
@@ -83,18 +111,25 @@ struct AppState {
     double last_upload_ms = 0.0;
     double last_ui_refresh_s = 0.0;
     uint64_t rendered_frames = 0;
+    uint64_t unique_ros_rendered = 0;
+    uint64_t ros_upload_attempts = 0;
+    uint64_t ros_upload_success = 0;
     uint32_t active_points = 0;
     std::string adapter_name = "Detecting...";
     std::string backend_name = "Vulkan";
     std::string path_name = "Synthetic";
     std::string tf_status = "N/A";
+    bool tf_stale = false;
+    double tf_stale_age_ms = 0.0;
     double input_hz = 0.0;
     double bandwidth_mb_s = 0.0;
     bool has_timestamps = false;
     std::chrono::steady_clock::time_point last_render_tp{};
     std::chrono::steady_clock::time_point start_tp{};
     std::chrono::steady_clock::time_point first_frame_tp{};
+    StartupMilestones startup{};
     bool first_frame_logged = false;
+    bool first_valid_cloud_logged = false;
     bool ui_synced_first_frame = false;
     std::function<void()> trigger_ui_repaint{};
 
@@ -105,24 +140,45 @@ struct AppState {
     std::string active_topic{};
     std::string qos_warning{};
     uint64_t last_ros_seq = 0;
+    bool topics_loaded = false;
+    bool use_custom_camera = false;
+    float cam_dist = 28.0f;
+    float cam_yaw = -0.7854f;
+    float cam_pitch = 0.5236f;
+    bool show_grid_cli_set = false;
+    bool show_grid_cli_val = true;
+    bool show_axes_cli_set = false;
+    bool show_axes_cli_val = true;
 #ifdef BAMBOVIZ_HAS_ROS2
     bamboviz::ros2::Ros2Bridge ros{};
     std::vector<bamboviz::ros2::TopicEntry> topics{};
     std::vector<std::string> frames{"map", "odom", "base_link", "lidar_link"};
     bamboviz::ros2::QosPreset qos_preset = bamboviz::ros2::QosPreset::Auto;
+    bamboviz::ros2::TransformPolicy tf_policy = bamboviz::ros2::TransformPolicy::ExactTimestamp;
 #endif
 
-    // Automation / Benchmark flags
+    // Automation / Benchmark / Soak logging flags
     uint64_t smoke_frames = 0;
     double bench_warmup_s = 0.0;
     double bench_duration_s = 0.0;
     bool bench_active = false;
     std::string bench_csv{};
+    std::string stats_log_path{};
+    std::string startup_log_path{};
+    double stats_interval_s = 5.0;
+    double max_runtime_s = 0.0;
+    double last_stats_log_s = 0.0;
+    std::ofstream stats_log{};
     bool bench_warmup_done = false;
     bamboviz::Profiler profiler{};
     std::chrono::steady_clock::time_point bench_t0{};
     bool vsync_opt = false;
+    bool defer_discovery = true;
 };
+
+double ms_since(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
 
 void apply_scale_preset(AppState& s, bamboviz::UiScalePreset preset) {
     s.cfg.ui_scale_preset = preset;
@@ -144,6 +200,14 @@ void step_ui_scale(AppState& s, float delta) {
 }
 
 void regenerate_cloud(AppState& s) {
+    if (s.point_count == 0) {
+        s.cloud = bamboviz::SyntheticCloud{};
+        s.cloud_dirty = true;
+        s.active_points = 0;
+        s.path_name = "Synthetic (Empty)";
+        s.surface->invalidate();
+        return;
+    }
     s.cloud = bamboviz::SyntheticPointCloudGenerator::generate(s.point_count, s.layout, s.dist, 42u);
     s.cloud_dirty = true;
     s.active_points = s.cloud.point_count;
@@ -156,7 +220,7 @@ void write_bamboui_bench_csv(const std::string& path, const AppState& s, const b
     std::ofstream out(path, std::ios::app);
     if (!exists) {
         out << "mode,point_count,layout,distribution,window_size,viewport_size,point_mode,point_size_px,ui_scale,"
-               "samples,duration_s,avg_fps,avg_frame_ms,median_frame_ms,p95_frame_ms,p99_frame_ms,max_frame_ms,"
+               "buffer_strategy,samples,duration_s,avg_fps,avg_frame_ms,median_frame_ms,p95_frame_ms,p99_frame_ms,max_frame_ms,"
                "avg_encode_ms,upload_ms_per_frame,upload_ms_per_actual,cpu_percent,ram_rss_mb,ram_pss_mb,"
                "gpu_util_percent,vram_used_mb,buffer_allocations,startup_to_first_frame_ms\n";
     }
@@ -165,13 +229,53 @@ void write_bamboui_bench_csv(const std::string& path, const AppState& s, const b
         << bamboviz::to_string(s.dist) << "," << s.win_width << "x" << s.win_height << ","
         << s.vp_width << "x" << s.vp_height << ","
         << bamboviz::to_string(s.settings.point_mode) << "," << s.settings.point_size_px << ","
-        << s.theme.scale << "," << sum.sample_count << "," << sum.duration_s << "," << sum.avg_fps << ","
+        << s.theme.scale << "," << bamboviz::to_string(s.settings.buffer_strategy) << ","
+        << sum.sample_count << "," << sum.duration_s << "," << sum.avg_fps << ","
         << sum.avg_frame_ms << "," << sum.median_frame_ms << "," << sum.p95_frame_ms << ","
         << sum.p99_frame_ms << "," << sum.max_frame_ms << ","
         << sum.avg_encode_ms << "," << sum.avg_upload_ms_per_frame << "," << sum.avg_upload_ms_per_upload << ","
         << sum.cpu_percent << "," << sum.ram_rss_mb << "," << sum.ram_pss_mb << ","
         << sum.gpu_util_percent << "," << sum.vram_used_mb << ","
         << sum.buffer_allocations << "," << ttff_ms << "\n";
+}
+
+void write_startup_csv(const std::string& path, const AppState& s) {
+    if (path.empty()) return;
+    const bool exists = std::ifstream(path).good();
+    std::ofstream out(path, std::ios::app);
+    if (!exists) {
+        out << "mode,viewport,points,ui_scale,cli_ms,ros_init_ms,cloud_prep_ms,app_enter_ms,first_frame_ms,first_valid_cloud_ms\n";
+    }
+    out << (s.data_source == DataSourceMode::Ros2 ? "ROS2" : "Synthetic") << ","
+        << s.vp_width << "x" << s.vp_height << "," << s.active_points << "," << s.theme.scale << ","
+        << s.startup.t_cli_ms << "," << s.startup.t_ros_init_ms << "," << s.startup.t_cloud_prep_ms << ","
+        << s.startup.t_app_enter_ms << "," << s.startup.t_first_frame_ms << "," << s.startup.t_first_valid_cloud_ms << "\n";
+    out.flush();
+}
+
+void emit_stats_row(AppState& s, double elapsed_s) {
+    if (!s.stats_log.is_open()) return;
+    const auto sys = bamboviz::Profiler::capture_system(false);
+    uint64_t rx = 0, repl = 0, inv = 0, tf_rej = 0, tf_ex = 0, tf_fb = 0;
+#ifdef BAMBOVIZ_HAS_ROS2
+    const auto rs = s.ros.stats();
+    rx = rs.received_count;
+    repl = rs.replaced_count;
+    inv = rs.invalid_count;
+    tf_rej = rs.tf_rejected_count;
+    tf_ex = rs.tf_exact_count;
+    tf_fb = rs.tf_fallback_count;
+#endif
+    s.stats_log << elapsed_s << "," << s.rendered_frames << "," << s.unique_ros_rendered << ","
+                << s.ros_upload_attempts << "," << s.ros_upload_success << ","
+                << s.renderer.busy_skipped_uploads() << "," << s.renderer.allocation_failures() << ","
+                << s.renderer.active_gpu_buffer_count() << "," << s.renderer.pending_gpu_callback_count() << ","
+                << s.active_points << "," << s.vp_width << "x" << s.vp_height << ","
+                << s.last_fps << "," << s.last_frame_ms << "," << s.last_encode_ms << "," << s.last_upload_ms << ","
+                << sys.ram_rss_mb << "," << sys.ram_pss_mb << ","
+                << rx << "," << repl << "," << inv << "," << tf_ex << "," << tf_fb << "," << tf_rej << ","
+                << int(s.tf_stale) << "\n";
+    s.stats_log.flush();
 }
 
 } // namespace
@@ -182,6 +286,7 @@ int main(int argc, char** argv) {
     state->disp_info = bamboviz::detect_display_scale(1.0f);
     state->sidebar_width_base = state->cfg.sidebar_width_base;
     state->vsync_opt = state->cfg.vsync;
+    state->settings.buffer_strategy = bamboviz::BufferStrategy::SyncStagingDoubleBuffer;
 
     if (state->cfg.custom_ui_scale > 0.1f) {
         state->theme.scale = state->cfg.custom_ui_scale;
@@ -194,8 +299,11 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--points" && i + 1 < argc) state->point_count = std::stoul(argv[++i]);
-        else if (arg == "--width" && i + 1 < argc) state->win_width = std::stoul(argv[++i]);
-        else if (arg == "--height" && i + 1 < argc) state->win_height = std::stoul(argv[++i]);
+        else if (arg == "--width" && i + 1 < argc) { state->win_width = std::stoul(argv[++i]); state->exact_size = true; }
+        else if (arg == "--height" && i + 1 < argc) { state->win_height = std::stoul(argv[++i]); state->exact_size = true; }
+        else if (arg == "--exact-size") state->exact_size = true;
+        else if (arg == "--render-hz" && i + 1 < argc) state->render_hz = std::max(1.0f, std::stof(argv[++i]));
+        else if (arg == "--buffer-strategy" && i + 1 < argc) state->settings.buffer_strategy = parse_strategy(argv[++i]);
         else if (arg == "--ui-scale" && i + 1 < argc) {
             state->theme.scale = std::clamp(std::stof(argv[++i]), 1.0f, 2.5f);
             state->cfg.ui_scale_preset = bamboviz::factor_to_preset(state->theme.scale);
@@ -204,48 +312,113 @@ int main(int argc, char** argv) {
         else if (arg == "--smoke-frames" && i + 1 < argc) state->smoke_frames = std::stoull(argv[++i]);
         else if (arg == "--quad") state->settings.point_mode = bamboviz::PointRenderMode::InstancedQuad;
         else if (arg == "--point-size" && i + 1 < argc) state->settings.point_size_px = std::stof(argv[++i]);
-        else if (arg == "--orbit") state->continuous_orbit = true;
+        else if (arg == "--color-mode" && i + 1 < argc) {
+            std::string cm = argv[++i];
+            if (cm == "flat") state->settings.color_mode = bamboviz::ColorMode::Flat;
+            else if (cm == "z") state->settings.color_mode = bamboviz::ColorMode::HeightZ;
+            else if (cm == "dist") state->settings.color_mode = bamboviz::ColorMode::Distance;
+            else if (cm == "intensity") state->settings.color_mode = bamboviz::ColorMode::Intensity;
+            else if (cm == "reflectivity") state->settings.color_mode = bamboviz::ColorMode::Reflectivity;
+            else if (cm == "rgb") state->settings.color_mode = bamboviz::ColorMode::RGB;
+            else if (cm == "ring") state->settings.color_mode = bamboviz::ColorMode::Ring;
+        } else if (arg == "--grid" && i + 1 < argc) {
+            state->show_grid_cli_set = true;
+            state->show_grid_cli_val = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--axes" && i + 1 < argc) {
+            state->show_axes_cli_set = true;
+            state->show_axes_cli_val = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--orbit") state->continuous_orbit = true;
+        else if (arg == "--orbit-speed" && i + 1 < argc) state->orbit_deg_per_frame = std::stof(argv[++i]);
         else if (arg == "--vsync") state->vsync_opt = true;
         else if (arg == "--ros-topic" && i + 1 < argc) {
             state->ros_cli_topic = argv[++i];
             state->data_source = DataSourceMode::Ros2;
         } else if (arg == "--fixed-frame" && i + 1 < argc) {
             state->fixed_frame = argv[++i];
-        } else if (arg == "--bench-warmup" && i + 1 < argc) state->bench_warmup_s = std::stod(argv[++i]);
+        } else if (arg == "--tf-policy" && i + 1 < argc) {
+#ifdef BAMBOVIZ_HAS_ROS2
+            std::string tp = argv[++i];
+            if (tp == "wait") state->tf_policy = bamboviz::ros2::TransformPolicy::BoundedWait;
+            else if (tp == "fallback") state->tf_policy = bamboviz::ros2::TransformPolicy::LatestFallback;
+            else if (tp == "reject") state->tf_policy = bamboviz::ros2::TransformPolicy::RejectInvalid;
+            else state->tf_policy = bamboviz::ros2::TransformPolicy::ExactTimestamp;
+#else
+            ++i;
+#endif
+        } else if (arg == "--qos" && i + 1 < argc) {
+#ifdef BAMBOVIZ_HAS_ROS2
+            std::string qs = argv[++i];
+            if (qs == "reliable") state->qos_preset = bamboviz::ros2::QosPreset::ReliableVolatile;
+            else if (qs == "best_effort") state->qos_preset = bamboviz::ros2::QosPreset::BestEffortVolatile;
+            else if (qs == "transient") state->qos_preset = bamboviz::ros2::QosPreset::ReliableTransientLocal;
+            else if (qs == "sensor") state->qos_preset = bamboviz::ros2::QosPreset::SensorData;
+            else state->qos_preset = bamboviz::ros2::QosPreset::Auto;
+#else
+            ++i;
+#endif
+        } else if (arg == "--stats-log" && i + 1 < argc) state->stats_log_path = argv[++i];
+        else if (arg == "--stats-interval" && i + 1 < argc) state->stats_interval_s = std::max(0.5, std::stod(argv[++i]));
+        else if (arg == "--startup-log" && i + 1 < argc) state->startup_log_path = argv[++i];
+        else if (arg == "--max-runtime" && i + 1 < argc) state->max_runtime_s = std::stod(argv[++i]);
+        else if (arg == "--bench-warmup" && i + 1 < argc) state->bench_warmup_s = std::stod(argv[++i]);
         else if (arg == "--bench-duration" && i + 1 < argc) {
             state->bench_duration_s = std::stod(argv[++i]);
             state->bench_active = (state->bench_duration_s > 0.0);
         } else if (arg == "--bench-csv" && i + 1 < argc) state->bench_csv = argv[++i];
+        else if (arg == "--discover-at-start") state->defer_discovery = false;
     }
 
+    if (state->show_grid_cli_set) state->settings.show_grid = state->show_grid_cli_val;
+    if (state->show_axes_cli_set) state->settings.show_axes = state->show_axes_cli_val;
     if (state->smoke_frames > 0 || state->bench_active) {
         state->continuous_orbit = true;
     }
 
+    if (!state->stats_log_path.empty()) {
+        state->stats_log.open(state->stats_log_path);
+        state->stats_log << "elapsed_s,rendered_frames,unique_ros_rendered,upload_attempts,upload_success,"
+                            "busy_skips,alloc_failures,active_gpu_buffers,pending_callbacks,points,viewport,"
+                            "fps,frame_ms,encode_ms,upload_ms,ram_rss_mb,ram_pss_mb,"
+                            "rx_count,replaced_count,invalid_count,tf_exact,tf_fallback,tf_rejected,tf_stale\n";
+    }
+    state->startup.t_cli_ms = ms_since(state->start_tp);
+
 #ifdef BAMBOVIZ_HAS_ROS2
     {
+        const auto t_r0 = std::chrono::steady_clock::now();
         std::string rerr;
         if (state->ros.init("bamboviz_app", &rerr)) {
             state->ros.set_fixed_frame(state->fixed_frame);
+            state->ros.set_transform_policy(state->tf_policy, 10);
             if (!state->ros_cli_topic.empty()) {
                 state->ros.subscribe_pointcloud(state->ros_cli_topic, state->qos_preset, 5, &rerr);
                 state->active_topic = state->ros_cli_topic;
             }
-            state->topics = state->ros.discover_topics(false);
+            if (!state->defer_discovery) {
+                state->topics = state->ros.discover_topics(false);
+                state->topics_loaded = true;
+            }
         }
+        state->startup.t_ros_init_ms = ms_since(t_r0);
     }
 #endif
+    std::signal(SIGTERM, on_sigterm);
+    std::signal(SIGINT, on_sigterm);
 
-    if (state->data_source == DataSourceMode::Synthetic) {
-        state->settings.color_mode = bamboviz::ColorMode::Intensity;
-        regenerate_cloud(*state);
+    {
+        const auto t_c0 = std::chrono::steady_clock::now();
+        if (state->data_source == DataSourceMode::Synthetic) {
+            state->settings.color_mode = bamboviz::ColorMode::Intensity;
+            regenerate_cloud(*state);
+        }
+        state->startup.t_cloud_prep_ms = ms_since(t_c0);
     }
 
     state->surface->set_with_depth(true);
     const bool anim_init = (state->continuous_orbit || state->dynamic_update || state->data_source == DataSourceMode::Ros2);
     state->surface->set_animated(anim_init);
-    state->surface->set_paint_hz((state->continuous_orbit || state->bench_active) ? 1000.0f
-                                 : (state->data_source == DataSourceMode::Ros2 ? 60.0f : 0.0f));
+    state->surface->set_paint_hz((state->continuous_orbit || state->bench_active) ? state->render_hz
+                                 : (state->data_source == DataSourceMode::Ros2 ? state->render_hz : 0.0f));
 
     state->surface->set_shutdown_callback([state]() {
         state->renderer.shutdown();
@@ -287,33 +460,59 @@ int main(int argc, char** argv) {
             bool uploaded = false;
             if (state->data_source == DataSourceMode::Synthetic) {
                 if (state->cloud_dirty) {
-                    state->renderer.set_point_cloud(state->cloud, state->settings.buffer_strategy, &uploaded);
+                    if (state->point_count == 0) {
+                        state->renderer.clear_active_cloud();
+                        state->active_points = 0;
+                    } else {
+                        state->renderer.set_point_cloud(state->cloud, state->settings.buffer_strategy, &uploaded);
+                        state->active_points = state->renderer.point_count();
+                    }
                     state->cloud_dirty = false;
-                    state->active_points = state->cloud.point_count;
-                    state->path_name = "Synthetic";
+                    state->path_name = state->point_count == 0 ? "Synthetic (Empty)" : "Synthetic";
                 }
             }
 #ifdef BAMBOVIZ_HAS_ROS2
             else {
                 auto snap = state->ros.take_latest_snapshot(state->last_ros_seq);
-                if (snap) {
-                    state->last_ros_seq = snap->sequence_id;
-                    state->renderer.set_point_cloud_transform(snap->tf_matrix);
-                    state->renderer.set_point_cloud_raw(snap->gpu_bytes, snap->layout,
-                                                        bamboviz::BufferStrategy::AsyncStagingTripleBuffer, &uploaded);
-                    state->active_points = snap->layout.point_count;
-                    state->path_name = bamboviz::ros2::to_string(snap->path);
-                    state->tf_status = snap->tf_status;
+                if (snap && snap->tf_ok) {
+                    bamboviz::ActiveCloudState cand{};
+                    cand.sequence_id = snap->sequence_id;
+                    cand.subscription_epoch = snap->subscription_epoch;
+                    cand.msg_stamp_ns = snap->msg_stamp_ns;
+                    cand.source_topic = snap->source_topic;
+                    cand.source_frame = snap->frame_id;
+                    cand.fixed_frame = snap->fixed_frame;
+                    cand.tf_matrix = snap->tf_matrix;
+                    cand.layout = snap->layout;
+                    cand.valid = true;
+
+                    ++state->ros_upload_attempts;
+                    const bool ok_commit = state->renderer.commit_point_cloud(
+                        snap->gpu_bytes, cand, state->settings.buffer_strategy, &uploaded);
+                    if (ok_commit && uploaded) {
+                        // Advance last_ros_seq ONLY after atomic GPU commit succeeds!
+                        state->last_ros_seq = snap->sequence_id;
+                        ++state->ros_upload_success;
+                        ++state->unique_ros_rendered;
+                        state->active_points = state->renderer.point_count();
+                        state->path_name = bamboviz::ros2::to_string(snap->path);
+                        state->tf_status = snap->tf_status;
+                    }
                 }
                 const auto rs = state->ros.stats();
                 state->input_hz = rs.input_hz;
                 state->bandwidth_mb_s = rs.bandwidth_mb_s;
                 state->qos_warning = rs.qos_warning;
+                state->tf_stale = rs.tf_stale;
+                state->tf_stale_age_ms = rs.tf_stale_age_ms;
+                if (rs.tf_stale || rs.tf_rejected_count > 0 || state->active_points == 0) {
+                    state->tf_status = rs.tf_status;
+                }
             }
 #endif
 
             if (state->continuous_orbit) {
-                state->camera.rotate(0.45f, 0.0f);
+                state->camera.rotate(state->orbit_deg_per_frame, 0.0f);
             }
             state->camera.set_viewport(ctx.width, ctx.height);
 
@@ -329,21 +528,55 @@ int main(int argc, char** argv) {
             if (!state->first_frame_logged) {
                 state->first_frame_logged = true;
                 state->first_frame_tp = t_now;
-                const double ttff =
+                state->startup.t_first_frame_ms =
                     std::chrono::duration<double, std::milli>(t_now - state->start_tp).count();
-                std::printf("[bamboviz_app] First frame: %.2f ms | Adapter: %s (%s) | Viewport: %ux%u | UI Scale: %.2f | Depth: %s | Points: %u\n",
-                            ttff, state->adapter_name.c_str(), state->backend_name.c_str(),
-                            ctx.width, ctx.height, state->theme.scale,
+                std::printf("[bamboviz_app] First frame: %.2f ms | Adapter: %s (%s) | Viewport: %ux%u | UI Scale: %.2f | RenderHz: %.0f | Buf: %s | Depth: %s | Points: %u\n",
+                            state->startup.t_first_frame_ms, state->adapter_name.c_str(), state->backend_name.c_str(),
+                            ctx.width, ctx.height, state->theme.scale, state->render_hz,
+                            bamboviz::to_string(state->settings.buffer_strategy),
                             ctx.depth_enabled ? "ON" : "OFF", state->active_points);
                 std::fflush(stdout);
                 if (!state->ui_synced_first_frame && state->trigger_ui_repaint) {
                     state->ui_synced_first_frame = true;
                     state->trigger_ui_repaint();
                 }
-            } else if ((state->continuous_orbit || state->data_source == DataSourceMode::Ros2) &&
-                       (ctx.now_seconds - state->last_ui_refresh_s) >= 0.2) {
+            }
+
+            if (!state->first_valid_cloud_logged && state->active_points > 0) {
+                state->first_valid_cloud_logged = true;
+                state->startup.t_first_valid_cloud_ms =
+                    std::chrono::duration<double, std::milli>(t_now - state->start_tp).count();
+                std::printf("[bamboviz_app] First valid cloud: %.2f ms | Points: %u\n",
+                            state->startup.t_first_valid_cloud_ms, state->active_points);
+                std::fflush(stdout);
+                write_startup_csv(state->startup_log_path, *state);
+                if (state->trigger_ui_repaint) state->trigger_ui_repaint();
+            }
+
+            const double elapsed_run_s = std::chrono::duration<double>(t_now - state->start_tp).count();
+            if (state->stats_log.is_open() && (elapsed_run_s - state->last_stats_log_s) >= state->stats_interval_s) {
+                state->last_stats_log_s = elapsed_run_s;
+                emit_stats_row(*state, elapsed_run_s);
+            }
+
+            if ((state->continuous_orbit || state->data_source == DataSourceMode::Ros2) &&
+                (ctx.now_seconds - state->last_ui_refresh_s) >= 0.2) {
                 state->last_ui_refresh_s = ctx.now_seconds;
                 if (state->trigger_ui_repaint) state->trigger_ui_repaint();
+            }
+
+            if (g_stop_requested.load(std::memory_order_acquire)) {
+                const double elapsed_sig = std::chrono::duration<double>(t_now - state->start_tp).count();
+                emit_stats_row(*state, elapsed_sig);
+                if (state->stats_log.is_open()) state->stats_log.flush();
+                std::fflush(stdout);
+                std::_Exit(0);
+            }
+            if (state->max_runtime_s > 0.0 && elapsed_run_s >= state->max_runtime_s) {
+                emit_stats_row(*state, elapsed_run_s);
+                if (state->stats_log.is_open()) state->stats_log.flush();
+                std::fflush(stdout);
+                std::_Exit(0);
             }
 
             if (state->bench_active) {
@@ -363,7 +596,7 @@ int main(int argc, char** argv) {
                                     sum.avg_fps, sum.median_frame_ms, sum.p99_frame_ms, sum.cpu_percent, sum.ram_rss_mb);
                         std::fflush(stdout);
                         if (!state->bench_csv.empty()) write_bamboui_bench_csv(state->bench_csv, *state, sum);
-                        std::exit(0);
+                        std::_Exit(0);
                     }
                 }
             }
@@ -373,7 +606,7 @@ int main(int argc, char** argv) {
                             static_cast<unsigned long long>(state->rendered_frames),
                             state->last_fps, state->vp_width, state->vp_height);
                 std::fflush(stdout);
-                std::exit(0);
+                std::_Exit(0);
             }
             return ok;
         });
@@ -383,21 +616,24 @@ int main(int argc, char** argv) {
     window.width = int(state->win_width);
     window.height = int(state->win_height);
     window.vsync = state->vsync_opt;
+    window.scale_to_monitor = !state->exact_size;
 
     Theme bamboo_theme = Theme::dark();
 
-    // High-contrast engineering dark palette
-    const Color c_bg        = Color{20, 23, 29, 255};
-    const Color c_card      = Color{28, 32, 40, 255};
-    const Color c_btn       = Color{46, 52, 65, 255};
-    const Color c_btn_on    = Color{42, 118, 224, 255};
-    const Color c_border    = Color{62, 70, 86, 255};
-    const Color c_text      = Color{240, 244, 250, 255};
-    const Color c_label     = Color{186, 196, 212, 255};
-    const Color c_accent    = Color{98, 174, 255, 255};
-    const Color c_warn      = Color{245, 178, 72, 255};
+    const Color c_bg     = Color{20, 23, 29, 255};
+    const Color c_card   = Color{28, 32, 40, 255};
+    const Color c_btn    = Color{46, 52, 65, 255};
+    const Color c_btn_on = Color{42, 118, 224, 255};
+    const Color c_border = Color{62, 70, 86, 255};
+    const Color c_text   = Color{240, 244, 250, 255};
+    const Color c_label  = Color{186, 196, 212, 255};
+    const Color c_accent = Color{98, 174, 255, 255};
+    const Color c_warn   = Color{245, 178, 72, 255};
+    const Color c_err    = Color{240, 96, 96, 255};
 
-    const int rc = App::run(window, bamboo_theme, [state, c_bg, c_card, c_btn, c_btn_on, c_border, c_text, c_label, c_accent, c_warn](Ui& ui) -> Element {
+    state->startup.t_app_enter_ms = ms_since(state->start_tp);
+
+    const int rc = App::run(window, bamboo_theme, [state, c_bg, c_card, c_btn, c_btn_on, c_border, c_text, c_label, c_accent, c_warn, c_err](Ui& ui) -> Element {
         state->trigger_ui_repaint = [&ui]() { ui.request_repaint(); };
         const auto& T = state->theme;
         const float sb_w = std::clamp(state->sidebar_width_base * T.scale, T.sidebar_min_w(), T.sidebar_max_w());
@@ -445,7 +681,6 @@ int main(int argc, char** argv) {
             return card;
         };
 
-        // 3D Viewport
         auto viewport = div()
             .grow(1.0f)
             .size_full()
@@ -487,27 +722,20 @@ int main(int argc, char** argv) {
                 return true;
             });
 
-        // Root keyboard shortcuts (Ctrl +/-/0 for UI scale)
         Element root = div()
             .flex().flex_row().size_full().bg(c_bg)
             .on_key([state, &ui](int key, int action, int mods) -> bool {
-                if (action != 1) return false; // press only
+                if (action != 1) return false;
                 const bool ctrl = (mods & 2) != 0;
                 if (!ctrl) return false;
-                if (key == 61 || key == 334) { // '=' or KP_ADD
-                    step_ui_scale(*state, 0.25f);
-                    ui.request_repaint();
-                    return true;
+                if (key == 61 || key == 334) {
+                    step_ui_scale(*state, 0.25f); ui.request_repaint(); return true;
                 }
-                if (key == 45 || key == 333) { // '-' or KP_SUBTRACT
-                    step_ui_scale(*state, -0.25f);
-                    ui.request_repaint();
-                    return true;
+                if (key == 45 || key == 333) {
+                    step_ui_scale(*state, -0.25f); ui.request_repaint(); return true;
                 }
-                if (key == 48 || key == 320) { // '0' or KP_0
-                    apply_scale_preset(*state, bamboviz::UiScalePreset::Auto);
-                    ui.request_repaint();
-                    return true;
+                if (key == 48 || key == 320) {
+                    apply_scale_preset(*state, bamboviz::UiScalePreset::Auto); ui.request_repaint(); return true;
                 }
                 return false;
             })
@@ -522,7 +750,6 @@ int main(int argc, char** argv) {
             return root;
         }
 
-        // Resize drag handle between viewport and sidebar
         auto handle = div()
             .w(px(T.handle_w()))
             .h(pct(100.0f))
@@ -546,10 +773,7 @@ int main(int argc, char** argv) {
                 }
             });
 
-        // Build sidebar sections
         std::vector<Element> sb_children;
-
-        // Top header bar with title + collapse button
         sb_children.push_back(
             div().full_width().flex().flex_row().justify_between().items_center()
                 .child(text("bamboviz").text_color(c_text).text_size(T.title_size()))
@@ -567,22 +791,35 @@ int main(int argc, char** argv) {
                 items.push_back(metric_row("GPU", state->adapter_name, c_text));
                 items.push_back(metric_row("Backend", state->backend_name, c_text));
                 char vp_buf[64];
-                std::snprintf(vp_buf, sizeof(vp_buf), "%ux%u", state->vp_width, state->vp_height);
+                if (state->vp_width > 0 && state->vp_height > 0) {
+                    std::snprintf(vp_buf, sizeof(vp_buf), "%ux%u", state->vp_width, state->vp_height);
+                } else {
+                    std::snprintf(vp_buf, sizeof(vp_buf), "Initializing");
+                }
                 items.push_back(metric_row("Viewport", vp_buf, c_label));
+                items.push_back(metric_row("Buffer", bamboviz::to_string(state->settings.buffer_strategy), c_label));
             }
             sb_children.push_back(make_card(std::move(items)));
         }
 
-        // 2. Performance (independent rows)
+        // 2. Performance
         {
             std::vector<Element> items;
             items.push_back(section_hdr("Performance", state->sec.perf));
             if (state->sec.perf) {
                 char b[64];
-                std::snprintf(b, sizeof(b), "%.1f", state->last_fps);
-                items.push_back(metric_row("FPS", b, c_text));
-                std::snprintf(b, sizeof(b), "%.2f ms", state->last_frame_ms);
-                items.push_back(metric_row("Frame Time", b, c_text));
+                const bool is_static_idle = (!state->continuous_orbit &&
+                                             state->data_source == DataSourceMode::Synthetic &&
+                                             state->rendered_frames <= 2);
+                if (is_static_idle) {
+                    items.push_back(metric_row("FPS", "Idle (static)", c_label));
+                    items.push_back(metric_row("Frame Time", "Event-driven", c_label));
+                } else {
+                    std::snprintf(b, sizeof(b), "%.1f", state->last_fps);
+                    items.push_back(metric_row("FPS", b, c_text));
+                    std::snprintf(b, sizeof(b), "%.2f ms", state->last_frame_ms);
+                    items.push_back(metric_row("Frame Time", b, c_text));
+                }
                 items.push_back(metric_row("GPU Time", "N/A", c_label));
                 std::snprintf(b, sizeof(b), "%.3f ms", state->last_encode_ms);
                 items.push_back(metric_row("CPU Encode", b, c_text));
@@ -596,8 +833,19 @@ int main(int argc, char** argv) {
                     std::snprintf(b, sizeof(b), "%.1f MB/s", state->bandwidth_mb_s);
                     items.push_back(metric_row("Bandwidth", b, c_text));
                     items.push_back(metric_row("Path", state->path_name, c_accent));
-                    items.push_back(metric_row("TF Status", state->tf_status,
-                                               state->tf_status.rfind("OK", 0) == 0 ? c_text : c_warn));
+                    Color tfc = c_text;
+                    std::string tf_label = state->tf_status;
+                    if (state->tf_stale) {
+                        tfc = c_err;
+                        char sb[48];
+                        std::snprintf(sb, sizeof(sb), "STALE (%.0f ms) ", state->tf_stale_age_ms);
+                        tf_label = std::string(sb) + state->tf_status;
+                    } else if (state->tf_status.rfind("FALLBACK", 0) == 0) {
+                        tfc = c_warn;
+                    } else if (state->tf_status.rfind("REJECTED", 0) == 0) {
+                        tfc = c_err;
+                    }
+                    items.push_back(metric_row("TF Status", tf_label, tfc));
                 } else {
                     items.push_back(metric_row("Input Rate", "N/A", c_label));
                     items.push_back(metric_row("Bandwidth", "N/A", c_label));
@@ -635,7 +883,7 @@ int main(int argc, char** argv) {
                                [state, &ui]() {
                                    state->continuous_orbit = !state->continuous_orbit;
                                    state->surface->set_animated(state->continuous_orbit || state->data_source == DataSourceMode::Ros2);
-                                   state->surface->set_paint_hz(state->continuous_orbit ? 1000.0f : (state->data_source == DataSourceMode::Ros2 ? 60.0f : 0.0f));
+                                   state->surface->set_paint_hz(state->continuous_orbit ? state->render_hz : (state->data_source == DataSourceMode::Ros2 ? state->render_hz : 0.0f));
                                    state->surface->invalidate();
                                    ui.request_repaint();
                                })));
@@ -648,12 +896,11 @@ int main(int argc, char** argv) {
             std::vector<Element> items;
             items.push_back(section_hdr("PointCloud", state->sec.pointcloud));
             if (state->sec.pointcloud) {
-                // Source toggle
                 items.push_back(div().flex().flex_row().gap(T.gap_sm()).full_width()
                     .child(btn("Synthetic", state->data_source == DataSourceMode::Synthetic, [state, &ui]() {
                         state->data_source = DataSourceMode::Synthetic;
                         state->surface->set_animated(state->continuous_orbit);
-                        state->surface->set_paint_hz(state->continuous_orbit ? 1000.0f : 0.0f);
+                        state->surface->set_paint_hz(state->continuous_orbit ? state->render_hz : 0.0f);
                         regenerate_cloud(*state);
                         ui.request_repaint();
                     }))
@@ -661,9 +908,10 @@ int main(int argc, char** argv) {
                     .child(btn("ROS2 Topic", state->data_source == DataSourceMode::Ros2, [state, &ui]() {
                         state->data_source = DataSourceMode::Ros2;
                         state->surface->set_animated(true);
-                        state->surface->set_paint_hz(60.0f);
+                        state->surface->set_paint_hz(state->render_hz);
                         state->topics = state->ros.discover_topics(true);
                         state->frames = state->ros.discover_frames();
+                        state->topics_loaded = true;
                         state->surface->invalidate();
                         ui.request_repaint();
                     }))
@@ -681,6 +929,7 @@ int main(int argc, char** argv) {
                     items.push_back(btn("Refresh Topics & TF", false, [state, &ui]() {
                         state->topics = state->ros.discover_topics(false);
                         state->frames = state->ros.discover_frames();
+                        state->topics_loaded = true;
                         ui.request_repaint();
                     }));
                     if (!state->qos_warning.empty()) {
@@ -691,12 +940,32 @@ int main(int argc, char** argv) {
                         if (!tp.is_pointcloud2) continue;
                         const bool is_sub = (state->active_topic == tp.name);
                         items.push_back(btn(tp.name + " [" + tp.qos_summary + "]", is_sub, [state, &ui, name = tp.name]() {
+                            state->renderer.clear_active_cloud();
+                            state->active_points = 0;
                             state->ros.subscribe_pointcloud(name, state->qos_preset, 5);
                             state->active_topic = name;
                             state->last_ros_seq = 0;
                             ui.request_repaint();
                         }));
                     }
+                    items.push_back(text(std::string("TF Policy: ") + bamboviz::ros2::to_string(state->tf_policy))
+                                        .text_color(c_label).text_size(T.label_size()));
+                    items.push_back(div().flex().flex_row().gap(T.gap_sm()).full_width()
+                        .child(btn("Exact", state->tf_policy == bamboviz::ros2::TransformPolicy::ExactTimestamp, [state, &ui]() {
+                            state->tf_policy = bamboviz::ros2::TransformPolicy::ExactTimestamp;
+                            state->ros.set_transform_policy(state->tf_policy, 10);
+                            ui.request_repaint();
+                        }))
+                        .child(btn("Wait", state->tf_policy == bamboviz::ros2::TransformPolicy::BoundedWait, [state, &ui]() {
+                            state->tf_policy = bamboviz::ros2::TransformPolicy::BoundedWait;
+                            state->ros.set_transform_policy(state->tf_policy, 20);
+                            ui.request_repaint();
+                        }))
+                        .child(btn("Fallback", state->tf_policy == bamboviz::ros2::TransformPolicy::LatestFallback, [state, &ui]() {
+                            state->tf_policy = bamboviz::ros2::TransformPolicy::LatestFallback;
+                            state->ros.set_transform_policy(state->tf_policy, 10);
+                            ui.request_repaint();
+                        })));
                     if (!state->frames.empty()) {
                         items.push_back(text("TF Fixed Frame:").text_color(c_label).text_size(T.label_size()));
                         Element frow = div().flex().flex_row().gap(T.gap_sm()).full_width();
@@ -704,6 +973,9 @@ int main(int argc, char** argv) {
                             const std::string fn = state->frames[i];
                             frow.child(btn(fn, state->fixed_frame == fn, [state, &ui, fn]() {
                                 state->fixed_frame = fn;
+                                state->renderer.clear_active_cloud();
+                                state->active_points = 0;
+                                state->last_ros_seq = 0;
                                 state->ros.set_fixed_frame(fn);
                                 ui.request_repaint();
                             }));
@@ -713,7 +985,6 @@ int main(int argc, char** argv) {
                 }
 #endif
 
-                // Render mode & point size
                 items.push_back(div().flex().flex_row().gap(T.gap_sm()).full_width()
                     .child(btn("PointList 1px", state->settings.point_mode == bamboviz::PointRenderMode::PointList,
                                [state, &ui]() { state->settings.point_mode = bamboviz::PointRenderMode::PointList; state->surface->invalidate(); ui.request_repaint(); }))
@@ -730,7 +1001,6 @@ int main(int argc, char** argv) {
                     items.push_back(std::move(srow));
                 }
 
-                // Color Mode (zero re-upload)
                 items.push_back(text("Color Mode (Zero Re-upload)").text_color(c_label).text_size(T.label_size()));
                 items.push_back(div().flex().flex_row().gap(T.gap_sm()).full_width()
                     .child(btn("Z", state->settings.color_mode == bamboviz::ColorMode::HeightZ,
@@ -756,7 +1026,7 @@ int main(int argc, char** argv) {
             sb_children.push_back(make_card(std::move(items)));
         }
 
-        // 6. Settings (UI Scale)
+        // 6. Settings
         {
             std::vector<Element> items;
             items.push_back(section_hdr("Settings", state->sec.settings));
@@ -779,6 +1049,9 @@ int main(int argc, char** argv) {
                                [state, &ui]() { apply_scale_preset(*state, bamboviz::UiScalePreset::Pct175); ui.request_repaint(); }))
                     .child(btn("200%", state->cfg.ui_scale_preset == bamboviz::UiScalePreset::Pct200,
                                [state, &ui]() { apply_scale_preset(*state, bamboviz::UiScalePreset::Pct200); ui.request_repaint(); })));
+                char rhz[48];
+                std::snprintf(rhz, sizeof(rhz), "%.0f Hz", state->render_hz);
+                items.push_back(metric_row("Render Rate", rhz, c_label));
                 items.push_back(text("Shortcuts: Ctrl + / - / 0").text_color(c_label).text_size(T.min_size()));
                 items.push_back(metric_row("VSync", state->vsync_opt ? "ON" : "OFF (Mailbox)", c_label));
             }
@@ -795,10 +1068,6 @@ int main(int argc, char** argv) {
             .scroll_enabled(true);
         for (auto& ch : sb_children) sidebar.child(std::move(ch));
 
-        // Ensure GPU metadata & viewport size show immediately instead of "Detecting..."
-        if (state->renderer.initialized() && state->vp_width > 0 && state->ui_synced_first_frame) {
-            state->ui_synced_first_frame = true;
-        }
         root.child(std::move(handle));
         root.child(std::move(sidebar));
         return root;

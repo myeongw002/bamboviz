@@ -118,6 +118,7 @@ void Profiler::reset() {
     bytes_uploaded_total_ = 0;
     upload_count_ = 0;
     missed_deadlines_ = 0;
+    total_recorded_ = 0;
     pipeline_ = PipelineCounters{};
 }
 
@@ -130,15 +131,23 @@ void Profiler::record_frame(double frame_ms, double encode_ms, double upload_ms,
                             double gpu_ms, uint64_t bytes_uploaded,
                             bool upload_occurred, double gpu_copy_ms,
                             bool missed_deadline) {
-    frame_ms_.push_back(frame_ms);
-    encode_ms_.push_back(encode_ms);
-    upload_ms_all_frames_.push_back(upload_ms);
+    // Cap sample vectors to keep memory strictly bounded during long soak tests.
+    constexpr size_t kMaxSamples = 16384;
+    auto push_cap = [](std::vector<double>& v, double val, size_t idx) {
+        if (v.size() < kMaxSamples) v.push_back(val);
+        else v[idx % kMaxSamples] = val;
+    };
+    const size_t idx = frame_ms_.size() < kMaxSamples ? frame_ms_.size() : (total_recorded_ % kMaxSamples);
+    push_cap(frame_ms_, frame_ms, idx);
+    push_cap(encode_ms_, encode_ms, idx);
+    push_cap(upload_ms_all_frames_, upload_ms, idx);
+    ++total_recorded_;
     if (upload_occurred) {
-        upload_ms_actual_.push_back(upload_ms);
+        push_cap(upload_ms_actual_, upload_ms, upload_count_);
         ++upload_count_;
     }
-    if (gpu_ms >= 0.0) gpu_ms_.push_back(gpu_ms);
-    if (gpu_copy_ms >= 0.0) gpu_copy_ms_.push_back(gpu_copy_ms);
+    if (gpu_ms >= 0.0) push_cap(gpu_ms_, gpu_ms, idx);
+    if (gpu_copy_ms >= 0.0) push_cap(gpu_copy_ms_, gpu_copy_ms, idx);
     bytes_uploaded_total_ += bytes_uploaded;
     if (missed_deadline) ++missed_deadlines_;
 }
@@ -148,7 +157,7 @@ FrameSummary Profiler::finish_window(uint64_t buffer_allocations,
                                      bool deadline_measurable) {
     const SystemSnapshot end_snap = capture_system(sample_nvidia_smi);
     FrameSummary out{};
-    out.sample_count = frame_ms_.size();
+    out.sample_count = total_recorded_;
     out.duration_s = std::max(1e-6, end_snap.wall_time_s - start_snap_.wall_time_s);
 
     const long clk_tck = sysconf(_SC_CLK_TCK);
@@ -174,12 +183,12 @@ FrameSummary Profiler::finish_window(uint64_t buffer_allocations,
     if (!frame_ms_.empty()) {
         const StatsSummary fs = compute_stats(frame_ms_);
         out.avg_frame_ms = fs.mean;
-        out.avg_fps = double(frame_ms_.size()) / out.duration_s;
+        out.avg_fps = double(total_recorded_) / out.duration_s;
         out.median_frame_ms = fs.median;
         out.p95_frame_ms = fs.p95;
         out.p99_frame_ms = fs.p99;
         out.max_frame_ms = fs.max;
-        out.bytes_uploaded_per_frame = double(bytes_uploaded_total_) / double(frame_ms_.size());
+        out.bytes_uploaded_per_frame = double(bytes_uploaded_total_) / double(total_recorded_);
     }
     if (!encode_ms_.empty()) {
         out.avg_encode_ms = std::accumulate(encode_ms_.begin(), encode_ms_.end(), 0.0) / double(encode_ms_.size());

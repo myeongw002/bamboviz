@@ -6,7 +6,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -119,27 +121,67 @@ DisplayScaleInfo detect_display_scale(float bamboo_scale) {
     info.display_server = (wayland && wayland[0] != '\0') ? "Wayland" : "X11";
 
     if (info.display_server == "X11") {
-        const std::string xr = run_cmd("xrandr --query 2>/dev/null | grep ' connected primary' | head -n 1");
-        if (!xr.empty()) {
-            uint32_t w = 0, h = 0, mm_w = 0, mm_h = 0;
-            auto pos = xr.find("primary ");
-            if (pos != std::string::npos) {
-                std::sscanf(xr.c_str() + pos + 8, "%ux%u", &w, &h);
+        // Fast Xlib query via dlopen (avoids ~130 ms popen("xrandr") subprocess overhead).
+        bool got_x = false;
+#ifdef __linux__
+        using XOpenDisplayFn = void* (*)(const char*);
+        using XCloseDisplayFn = int (*)(void*);
+        using XDisplayWidthFn = int (*)(void*, int);
+        using XDisplayHeightFn = int (*)(void*, int);
+        using XDisplayWidthMMFn = int (*)(void*, int);
+        using XDisplayHeightMMFn = int (*)(void*, int);
+        using XDefaultScreenFn = int (*)(void*);
+        if (void* lib = dlopen("libX11.so.6", RTLD_LAZY)) {
+            auto fn_open = reinterpret_cast<XOpenDisplayFn>(dlsym(lib, "XOpenDisplay"));
+            auto fn_close = reinterpret_cast<XCloseDisplayFn>(dlsym(lib, "XCloseDisplay"));
+            auto fn_w = reinterpret_cast<XDisplayWidthFn>(dlsym(lib, "XDisplayWidth"));
+            auto fn_h = reinterpret_cast<XDisplayHeightFn>(dlsym(lib, "XDisplayHeight"));
+            auto fn_wmm = reinterpret_cast<XDisplayWidthMMFn>(dlsym(lib, "XDisplayWidthMM"));
+            auto fn_hmm = reinterpret_cast<XDisplayHeightMMFn>(dlsym(lib, "XDisplayHeightMM"));
+            auto fn_scr = reinterpret_cast<XDefaultScreenFn>(dlsym(lib, "XDefaultScreen"));
+            if (fn_open && fn_close && fn_w && fn_h && fn_wmm && fn_hmm && fn_scr) {
+                if (void* dpy = fn_open(nullptr)) {
+                    const int s = fn_scr(dpy);
+                    const int w = fn_w(dpy, s);
+                    const int h = fn_h(dpy, s);
+                    const int mm_w = fn_wmm(dpy, s);
+                    const int mm_h = fn_hmm(dpy, s);
+                    fn_close(dpy);
+                    if (w > 0 && h > 0) {
+                        info.primary_width = uint32_t(w);
+                        info.primary_height = uint32_t(h);
+                        if (mm_w > 0 && mm_h > 0) {
+                            const float dpi_x = float(w) / (float(mm_w) / 25.4f);
+                            const float dpi_y = float(h) / (float(mm_h) / 25.4f);
+                            info.physical_dpi = 0.5f * (dpi_x + dpi_y);
+                        }
+                        got_x = true;
+                    }
+                }
             }
-            auto mm_pos = xr.find("mm x ");
-            if (mm_pos != std::string::npos) {
-                size_t start = mm_pos;
-                while (start > 0 && xr[start - 1] >= '0' && xr[start - 1] <= '9') --start;
-                mm_w = uint32_t(std::atoi(xr.c_str() + start));
-                mm_h = uint32_t(std::atoi(xr.c_str() + mm_pos + 5));
-            }
-            if (w > 0 && h > 0) {
-                info.primary_width = w;
-                info.primary_height = h;
-                if (mm_w > 0 && mm_h > 0) {
-                    const float dpi_x = float(w) / (float(mm_w) / 25.4f);
-                    const float dpi_y = float(h) / (float(mm_h) / 25.4f);
-                    info.physical_dpi = 0.5f * (dpi_x + dpi_y);
+        }
+#endif
+        if (!got_x) {
+            const std::string xr = run_cmd("xrandr --query 2>/dev/null | grep ' connected primary' | head -n 1");
+            if (!xr.empty()) {
+                uint32_t w = 0, h = 0, mm_w = 0, mm_h = 0;
+                auto pos = xr.find("primary ");
+                if (pos != std::string::npos) std::sscanf(xr.c_str() + pos + 8, "%ux%u", &w, &h);
+                auto mm_pos = xr.find("mm x ");
+                if (mm_pos != std::string::npos) {
+                    size_t start = mm_pos;
+                    while (start > 0 && xr[start - 1] >= '0' && xr[start - 1] <= '9') --start;
+                    mm_w = uint32_t(std::atoi(xr.c_str() + start));
+                    mm_h = uint32_t(std::atoi(xr.c_str() + mm_pos + 5));
+                }
+                if (w > 0 && h > 0) {
+                    info.primary_width = w;
+                    info.primary_height = h;
+                    if (mm_w > 0 && mm_h > 0) {
+                        const float dpi_x = float(w) / (float(mm_w) / 25.4f);
+                        const float dpi_y = float(h) / (float(mm_h) / 25.4f);
+                        info.physical_dpi = 0.5f * (dpi_x + dpi_y);
+                    }
                 }
             }
         }

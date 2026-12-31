@@ -1,0 +1,5 @@
+[pub] Generated synthetic LiDAR cloud: 1000000 points
+[pub] mode=preallocated gen=25.70ms topic=/soak_dyn pts=1000000 rate=10.0Hz QoS=Reliable/Volatile TF=Static once=0 beacon=0
+[INFO] [1798712455.830645120] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+terminate called after throwing an instance of 'rclcpp::exceptions::RCLError'
+  what():  failed to create guard condition: the given context is not valid, either rcl_init() was not called or rcl_shutdown() was called., at ./src/rcl/guard_condition.c:67

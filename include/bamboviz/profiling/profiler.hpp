@@ -107,6 +107,7 @@ private:
     uint64_t bytes_uploaded_total_ = 0;
     uint64_t upload_count_ = 0;
     uint64_t missed_deadlines_ = 0;
+    size_t total_recorded_ = 0;
     PipelineCounters pipeline_{};
 };
 

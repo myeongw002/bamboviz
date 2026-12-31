@@ -1,0 +1,20 @@
+[bamboviz_app] First frame: 246.99 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 246.99 ms | Points: 1000000
+[bamboo INFO ] Startup: 225.8 ms (total 278.2) · glfw 13.5 · text 0.3 · components 0.1 · build 0.2 · layout 39.4 · gpu 123.6 (device 102.6 ∥ surface 62.5 · pipelines 13.3) · draw 29.2
+[bamboviz_app smoke] Completed 3 frames (fps=277.1, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 290.00 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 290.00 ms | Points: 1000000
+[bamboo INFO ] Startup: 254.5 ms (total 313.7) · glfw 12.3 · text 0.3 · components 0.1 · build 0.2 · layout 40.6 · gpu 157.0 (device 99.8 ∥ surface 92.8 · pipelines 19.3) · draw 34.6
+[bamboviz_app smoke] Completed 3 frames (fps=91.9, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 282.90 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 282.90 ms | Points: 1000000
+[bamboo INFO ] Startup: 249.8 ms (total 309.5) · glfw 12.4 · text 0.3 · components 0.1 · build 0.2 · layout 40.3 · gpu 151.6 (device 110.5 ∥ surface 82.4 · pipelines 13.3) · draw 29.3
+[bamboviz_app smoke] Completed 3 frames (fps=355.5, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 241.69 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 241.69 ms | Points: 1000000
+[bamboo INFO ] Startup: 227.2 ms (total 279.7) · glfw 12.4 · text 0.3 · components 0.1 · build 0.2 · layout 38.6 · gpu 120.2 (device 93.8 ∥ surface 66.4 · pipelines 12.9) · draw 29.3
+[bamboviz_app smoke] Completed 3 frames (fps=39.4, vp=867x720). Clean exit.
+[bamboviz_app] First frame: 294.02 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 867x720 | UI Scale: 1.50 | RenderHz: 120 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 1000000
+[bamboviz_app] First valid cloud: 294.02 ms | Points: 1000000
+[bamboo INFO ] Startup: 317.9 ms (total 372.3) · glfw 12.1 · text 0.3 · components 0.1 · build 0.2 · layout 43.0 · gpu 165.1 (device 94.5 ∥ surface 114.4 · pipelines 13.4) · draw 60.8
+[bamboviz_app smoke] Completed 3 frames (fps=116.2, vp=867x720). Clean exit.

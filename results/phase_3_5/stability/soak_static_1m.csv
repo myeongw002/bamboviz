@@ -1,0 +1,2 @@
+elapsed_s,rss_mb,pss_mb,private_dirty_mb,cpu_pct,threads,fds,sys_gpu_pct,sys_vram_mb,rendered_frames,unique_ros_rendered,active_gpu_buffers,pending_callbacks,rx_count,replaced_count,tf_rejected
+0,5.9,4.9,1.6,0.00,1,75,3,3097,0,0,0,0,0,0,0

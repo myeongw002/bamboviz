@@ -4,9 +4,56 @@
 #include <tf2_eigen/tf2_eigen.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <sstream>
 
 namespace bamboviz::ros2 {
+
+namespace {
+
+bool is_invalid_frame_id(const std::string& f) {
+    if (f.empty()) return true;
+    for (unsigned char c : f) {
+        if (std::isspace(c) || c < 0x20 || c == 0x7f) return true;
+    }
+    return false;
+}
+
+TfFailureReason classify_tf_exception(const std::string& msg) {
+    std::string lower;
+    lower.reserve(msg.size());
+    for (unsigned char c : msg) lower.push_back(char(std::tolower(c)));
+    if (lower.find("extrapolation") != std::string::npos) {
+        if (lower.find("into the past") != std::string::npos || lower.find("before") != std::string::npos) {
+            return TfFailureReason::ExtrapolationPast;
+        }
+        if (lower.find("into the future") != std::string::npos || lower.find("after") != std::string::npos) {
+            return TfFailureReason::ExtrapolationFuture;
+        }
+        return TfFailureReason::ExtrapolationPast;
+    }
+    if (lower.find("does not exist") != std::string::npos ||
+        lower.find("not part of the same tree") != std::string::npos ||
+        lower.find("could not find a connection") != std::string::npos ||
+        lower.find("invalid frame") != std::string::npos) {
+        return TfFailureReason::MissingTransform;
+    }
+    return TfFailureReason::LookupException;
+}
+
+std::array<float, 16> transform_to_col_major(const geometry_msgs::msg::TransformStamped& ts) {
+    const Eigen::Isometry3d iso = tf2::transformToEigen(ts.transform);
+    const Eigen::Matrix4f m = iso.matrix().cast<float>();
+    std::array<float, 16> out{};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            out[col * 4 + row] = m(row, col);
+        }
+    }
+    return out;
+}
+
+} // namespace
 
 const char* to_string(QosPreset preset) {
     switch (preset) {
@@ -17,6 +64,29 @@ const char* to_string(QosPreset preset) {
         case QosPreset::BestEffortVolatile: return "BestEffort/Volatile";
     }
     return "Auto";
+}
+
+const char* to_string(TransformPolicy policy) {
+    switch (policy) {
+        case TransformPolicy::ExactTimestamp: return "ExactTimestamp";
+        case TransformPolicy::BoundedWait: return "BoundedWait";
+        case TransformPolicy::LatestFallback: return "LatestFallback";
+        case TransformPolicy::RejectInvalid: return "RejectInvalid";
+    }
+    return "ExactTimestamp";
+}
+
+const char* to_string(TfFailureReason reason) {
+    switch (reason) {
+        case TfFailureReason::None: return "None";
+        case TfFailureReason::MissingTransform: return "MissingTransform";
+        case TfFailureReason::ExtrapolationPast: return "ExtrapolationPast";
+        case TfFailureReason::ExtrapolationFuture: return "ExtrapolationFuture";
+        case TfFailureReason::InvalidFrameId: return "InvalidFrameId";
+        case TfFailureReason::EmptyFrameId: return "EmptyFrameId";
+        case TfFailureReason::LookupException: return "LookupException";
+    }
+    return "Unknown";
 }
 
 Ros2Bridge::~Ros2Bridge() {
@@ -37,6 +107,7 @@ bool Ros2Bridge::init(const std::string& node_name, std::string* error) {
         executor_->add_node(node_);
 
         tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
+        tf_buffer_->setUsingDedicatedThread(true);
         tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_, node_, false);
 
         rate_t0_ = std::chrono::steady_clock::now();
@@ -56,6 +127,7 @@ bool Ros2Bridge::init(const std::string& node_name, std::string* error) {
 void Ros2Bridge::shutdown() {
     const bool was_running = running_.exchange(false, std::memory_order_acq_rel);
     stop_worker_.store(true, std::memory_order_release);
+    subscription_epoch_.fetch_add(1, std::memory_order_acq_rel);
     raw_cv_.notify_all();
 
     if (sub_) {
@@ -198,6 +270,7 @@ bool Ros2Bridge::subscribe_pointcloud(const std::string& topic, QosPreset qos_pr
     unsubscribe();
     reset_stats();
 
+    const uint64_t new_epoch = subscription_epoch_.fetch_add(1, std::memory_order_acq_rel) + 1;
     std::string warning;
     bool compatible = true;
     const rclcpp::QoS qos = resolve_qos(topic, qos_preset, depth, warning, compatible);
@@ -207,13 +280,17 @@ bool Ros2Bridge::subscribe_pointcloud(const std::string& topic, QosPreset qos_pr
         active_topic_ = topic;
         qos_warning_ = compatible ? "" : warning;
         last_error_.clear();
+        tf_status_ = "Waiting for message";
+        last_tf_reason_ = TfFailureReason::None;
+        tf_stale_ = false;
+        has_valid_tf_ = false;
     }
 
     try {
         sub_ = node_->create_subscription<sensor_msgs::msg::PointCloud2>(
             topic, qos,
-            [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
-                on_pointcloud_msg(std::move(msg));
+            [this, new_epoch, topic](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+                on_pointcloud_msg(std::move(msg), new_epoch, topic);
             });
         return true;
     } catch (const std::exception& e) {
@@ -225,11 +302,36 @@ bool Ros2Bridge::subscribe_pointcloud(const std::string& topic, QosPreset qos_pr
 }
 
 void Ros2Bridge::unsubscribe() {
+    subscription_epoch_.fetch_add(1, std::memory_order_acq_rel);
     sub_.reset();
+    {
+        std::lock_guard<std::mutex> lock(raw_mutex_);
+        raw_slot_ = RawSlot{};
+        raw_has_new_ = false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(snap_mutex_);
+        latest_snap_.reset();
+        last_consumed_seq_ = 0;
+    }
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         active_topic_.clear();
         qos_warning_.clear();
+        tf_status_ = "N/A";
+        last_tf_reason_ = TfFailureReason::None;
+        tf_stale_ = false;
+        has_valid_tf_ = false;
+    }
+}
+
+void Ros2Bridge::set_fixed_frame(const std::string& frame) {
+    frame_epoch_.fetch_add(1, std::memory_order_acq_rel);
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        fixed_frame_ = frame;
+        tf_stale_ = false;
+        has_valid_tf_ = false;
     }
     {
         std::lock_guard<std::mutex> lock(snap_mutex_);
@@ -237,31 +339,57 @@ void Ros2Bridge::unsubscribe() {
     }
 }
 
-void Ros2Bridge::set_fixed_frame(const std::string& frame) {
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    fixed_frame_ = frame;
-}
-
 std::string Ros2Bridge::fixed_frame() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     return fixed_frame_;
 }
 
-void Ros2Bridge::on_pointcloud_msg(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+void Ros2Bridge::set_transform_policy(TransformPolicy policy, uint32_t bounded_wait_ms) {
+    tf_policy_.store(static_cast<uint8_t>(policy), std::memory_order_release);
+    tf_wait_ms_.store(std::min<uint32_t>(bounded_wait_ms, 500u), std::memory_order_release);
+}
+
+TransformPolicy Ros2Bridge::transform_policy() const {
+    return static_cast<TransformPolicy>(tf_policy_.load(std::memory_order_acquire));
+}
+
+void Ros2Bridge::on_pointcloud_msg(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg,
+                                   uint64_t cb_epoch, std::string cb_topic) {
     const auto now = std::chrono::steady_clock::now();
+    // Drop callbacks belonging to a superseded subscription immediately.
+    if (cb_epoch != subscription_epoch_.load(std::memory_order_acquire)) {
+        epoch_discarded_count_.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+
     received_count_.fetch_add(1, std::memory_order_relaxed);
     bytes_received_.fetch_add(msg->data.size(), std::memory_order_relaxed);
+
+    const int64_t stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
+    const int64_t prev_stamp = last_rx_stamp_ns_.exchange(stamp_ns, std::memory_order_relaxed);
+    if (stamp_ns != 0 && stamp_ns == prev_stamp) {
+        duplicate_stamp_count_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        unique_received_count_.fetch_add(1, std::memory_order_relaxed);
+    }
+
     const uint64_t seq = seq_gen_.fetch_add(1, std::memory_order_relaxed) + 1;
+    accepted_count_.fetch_add(1, std::memory_order_relaxed);
 
     {
         std::lock_guard<std::mutex> lock(raw_mutex_);
+        if (cb_epoch != subscription_epoch_.load(std::memory_order_acquire)) {
+            epoch_discarded_count_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
         if (raw_has_new_) {
-            // Overwrite older unprocessed message (Latest-Frame policy).
             replaced_count_.fetch_add(1, std::memory_order_relaxed);
         }
         raw_slot_.msg = std::move(msg);
         raw_slot_.callback_tp = now;
         raw_slot_.seq = seq;
+        raw_slot_.epoch = cb_epoch;
+        raw_slot_.source_topic = std::move(cb_topic);
         raw_has_new_ = true;
     }
     raw_cv_.notify_one();
@@ -281,21 +409,40 @@ void Ros2Bridge::worker_loop() {
             raw_has_new_ = false;
         }
 
+        const uint64_t cur_epoch = subscription_epoch_.load(std::memory_order_acquire);
+        const uint64_t cur_frame_epoch = frame_epoch_.load(std::memory_order_acquire);
+        if (slot.epoch != cur_epoch) {
+            epoch_discarded_count_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+
         const auto proc_start = std::chrono::steady_clock::now();
+        if (!enable_parsing_.load(std::memory_order_acquire)) {
+            processed_count_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+
+        parse_started_count_.fetch_add(1, std::memory_order_relaxed);
         ParseResult parsed = PointCloud2Parser::parse(*slot.msg, false);
+        const auto parse_end = std::chrono::steady_clock::now();
         if (!parsed.ok) {
             invalid_count_.fetch_add(1, std::memory_order_relaxed);
             std::lock_guard<std::mutex> lock(state_mutex_);
             last_error_ = parsed.error;
             continue;
         }
+        parse_completed_count_.fetch_add(1, std::memory_order_relaxed);
 
         auto snap = std::make_shared<ProcessedCloudSnapshot>();
         snap->sequence_id = slot.seq;
+        snap->subscription_epoch = slot.epoch;
         snap->msg_stamp_ns = rclcpp::Time(slot.msg->header.stamp).nanoseconds();
+        snap->source_topic = slot.source_topic;
         snap->frame_id = slot.msg->header.frame_id;
+        snap->fixed_frame = fixed_frame();
         snap->callback_tp = slot.callback_tp;
         snap->proc_start_tp = proc_start;
+        snap->parse_end_tp = parse_end;
         snap->parse_ms = parsed.parse_ms;
         snap->path = parsed.path;
         snap->layout = parsed.layout;
@@ -308,82 +455,170 @@ void Ros2Bridge::worker_loop() {
             snap->gpu_bytes = std::span<const uint8_t>(snap->repacked.data(), snap->repacked.size());
         }
 
-        // Non-blocking TF2 lookup at message timestamp (with explicit Latest TF fallback).
-        const std::string fixed = fixed_frame();
-        if (!fixed.empty() && !snap->frame_id.empty() && fixed != snap->frame_id && tf_buffer_) {
+        // TF2 resolution on Worker Thread ONLY (never blocks GUI main thread).
+        const auto tf_start = std::chrono::steady_clock::now();
+        const TransformPolicy policy = transform_policy();
+        const uint32_t wait_ms = tf_wait_ms_.load(std::memory_order_acquire);
+        const bool do_tf = enable_tf_lookup_.load(std::memory_order_acquire);
+
+        if (!do_tf) {
+            snap->tf_ok = true;
+            snap->tf_reason = TfFailureReason::None;
+            snap->tf_status = "OK (TF disabled)";
+            tf_exact_count_.fetch_add(1, std::memory_order_relaxed);
+        } else if (snap->frame_id.empty()) {
+            // Do NOT apply Identity arbitrarily for empty frame IDs.
+            snap->tf_ok = false;
+            snap->tf_reason = TfFailureReason::EmptyFrameId;
+            snap->tf_status = "REJECTED: Empty frame_id";
+            tf_rejected_count_.fetch_add(1, std::memory_order_relaxed);
+        } else if (is_invalid_frame_id(snap->frame_id) || is_invalid_frame_id(snap->fixed_frame)) {
+            snap->tf_ok = false;
+            snap->tf_reason = TfFailureReason::InvalidFrameId;
+            snap->tf_status = "REJECTED: Invalid frame_id";
+            tf_rejected_count_.fetch_add(1, std::memory_order_relaxed);
+        } else if (snap->fixed_frame == snap->frame_id) {
+            snap->tf_ok = true;
+            snap->tf_reason = TfFailureReason::None;
+            snap->tf_status = "OK (Same Frame)";
+            tf_exact_count_.fetch_add(1, std::memory_order_relaxed);
+        } else if (!tf_buffer_) {
+            snap->tf_ok = false;
+            snap->tf_reason = TfFailureReason::MissingTransform;
+            snap->tf_status = "REJECTED: No TF buffer";
+            tf_rejected_count_.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            const auto stamp = rclcpp::Time(slot.msg->header.stamp);
+            bool resolved = false;
+            std::string exact_err;
             try {
-                const auto stamp = rclcpp::Time(slot.msg->header.stamp);
-                const auto ts = tf_buffer_->lookupTransform(fixed, snap->frame_id, stamp);
-                const Eigen::Isometry3d iso = tf2::transformToEigen(ts.transform);
-                const Eigen::Matrix4f m = iso.matrix().cast<float>();
-                for (int col = 0; col < 4; ++col) {
-                    for (int row = 0; row < 4; ++row) {
-                        snap->tf_matrix[col * 4 + row] = m(row, col);
-                    }
+                geometry_msgs::msg::TransformStamped ts;
+                if (policy == TransformPolicy::BoundedWait && wait_ms > 0) {
+                    ts = tf_buffer_->lookupTransform(
+                        snap->fixed_frame, snap->frame_id, stamp,
+                        tf2::durationFromSec(double(wait_ms) * 1e-3));
+                } else {
+                    ts = tf_buffer_->lookupTransform(snap->fixed_frame, snap->frame_id, stamp);
                 }
+                snap->tf_matrix = transform_to_col_major(ts);
                 snap->tf_ok = true;
                 snap->tf_fallback_latest = false;
+                snap->tf_reason = TfFailureReason::None;
                 snap->tf_status = "OK (Exact Stamp)";
+                tf_exact_count_.fetch_add(1, std::memory_order_relaxed);
+                resolved = true;
             } catch (const tf2::TransformException& ex) {
-                // Fallback to latest available TF (explicitly flagged).
+                exact_err = ex.what();
+                snap->tf_reason = classify_tf_exception(exact_err);
+            }
+
+            if (!resolved && policy == TransformPolicy::LatestFallback) {
                 try {
-                    const auto ts = tf_buffer_->lookupTransform(fixed, snap->frame_id, tf2::TimePointZero);
-                    const Eigen::Isometry3d iso = tf2::transformToEigen(ts.transform);
-                    const Eigen::Matrix4f m = iso.matrix().cast<float>();
-                    for (int col = 0; col < 4; ++col) {
-                        for (int row = 0; row < 4; ++row) {
-                            snap->tf_matrix[col * 4 + row] = m(row, col);
-                        }
-                    }
+                    const auto ts = tf_buffer_->lookupTransform(
+                        snap->fixed_frame, snap->frame_id, tf2::TimePointZero);
+                    snap->tf_matrix = transform_to_col_major(ts);
                     snap->tf_ok = true;
                     snap->tf_fallback_latest = true;
+                    snap->tf_reason = TfFailureReason::None;
                     snap->tf_status = "FALLBACK (Latest TF)";
+                    tf_fallback_count_.fetch_add(1, std::memory_order_relaxed);
+                    resolved = true;
                 } catch (const tf2::TransformException& ex2) {
-                    tf_rejected_count_.fetch_add(1, std::memory_order_relaxed);
-                    snap->tf_ok = false;
-                    snap->tf_fallback_latest = false;
-                    snap->tf_status = std::string("MISSING TF: ") + ex2.what();
+                    exact_err = ex2.what();
+                    snap->tf_reason = classify_tf_exception(exact_err);
                 }
             }
-        } else {
-            snap->tf_ok = true;
-            snap->tf_fallback_latest = false;
-            snap->tf_status = (fixed == snap->frame_id || snap->frame_id.empty()) ? "OK (Same Frame)" : "OK (No TF)";
+
+            if (!resolved) {
+                snap->tf_ok = false;
+                snap->tf_fallback_latest = false;
+                snap->tf_status = std::string("REJECTED (") + to_string(snap->tf_reason) + "): " + exact_err;
+                tf_rejected_count_.fetch_add(1, std::memory_order_relaxed);
+            }
         }
 
-        snap->proc_end_tp = std::chrono::steady_clock::now();
+        const auto tf_end = std::chrono::steady_clock::now();
+        snap->tf_end_tp = tf_end;
+        snap->tf_lookup_ms = std::chrono::duration<double, std::milli>(tf_end - tf_start).count();
+        snap->proc_end_tp = tf_end;
+
         last_parse_ms_.store(parsed.parse_ms, std::memory_order_relaxed);
-        processed_count_.fetch_add(1, std::memory_order_relaxed);
+        last_tf_lookup_ms_.store(snap->tf_lookup_ms, std::memory_order_relaxed);
+
+        // Epoch fence BEFORE publishing state/snapshot (prevents stale topic or frame leakage).
+        if (slot.epoch != subscription_epoch_.load(std::memory_order_acquire) ||
+            cur_frame_epoch != frame_epoch_.load(std::memory_order_acquire)) {
+            epoch_discarded_count_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
 
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             tf_status_ = snap->tf_status;
+            last_tf_reason_ = snap->tf_reason;
             last_path_ = snap->path;
+            if (snap->tf_ok) {
+                tf_stale_ = false;
+                has_valid_tf_ = true;
+                last_valid_tf_tp_ = tf_end;
+            } else {
+                tf_stale_ = has_valid_tf_;
+            }
         }
+
+        // CRITICAL CORRECTNESS RULE: NEVER publish an invalid-TF snapshot to the render queue!
+        // Previous valid snapshot stays intact and UI shows tf_status / stale indicator.
+        if (!snap->tf_ok) {
+            continue;
+        }
+
+        processed_count_.fetch_add(1, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lock(snap_mutex_);
+            if (slot.epoch != subscription_epoch_.load(std::memory_order_acquire)) {
+                epoch_discarded_count_.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            if (latest_snap_ && latest_snap_->sequence_id > last_consumed_seq_) {
+                snap_replaced_count_.fetch_add(1, std::memory_order_relaxed);
+            }
             latest_snap_ = std::move(snap);
         }
     }
 }
 
 std::shared_ptr<const ProcessedCloudSnapshot> Ros2Bridge::take_latest_snapshot(uint64_t last_seq) {
+    const uint64_t cur_epoch = subscription_epoch_.load(std::memory_order_acquire);
     std::lock_guard<std::mutex> lock(snap_mutex_);
-    if (!latest_snap_ || latest_snap_->sequence_id <= last_seq) return nullptr;
+    if (!latest_snap_ || !latest_snap_->tf_ok) return nullptr;
+    if (latest_snap_->subscription_epoch != cur_epoch) return nullptr;
+    if (latest_snap_->sequence_id <= last_seq) return nullptr;
+    last_consumed_seq_ = latest_snap_->sequence_id;
     return latest_snap_;
 }
 
 Ros2Stats Ros2Bridge::stats() const {
     Ros2Stats out;
+    out.subscription_epoch = subscription_epoch_.load(std::memory_order_acquire);
     const uint64_t rx = received_count_.load(std::memory_order_relaxed);
     const uint64_t bytes = bytes_received_.load(std::memory_order_relaxed);
     out.received_count = rx;
-    out.processed_count = processed_count_.load(std::memory_order_relaxed);
+    out.unique_received_count = unique_received_count_.load(std::memory_order_relaxed);
+    out.duplicate_stamp_count = duplicate_stamp_count_.load(std::memory_order_relaxed);
+    out.accepted_count = accepted_count_.load(std::memory_order_relaxed);
     out.replaced_count = replaced_count_.load(std::memory_order_relaxed);
+    out.parse_started_count = parse_started_count_.load(std::memory_order_relaxed);
+    out.parse_completed_count = parse_completed_count_.load(std::memory_order_relaxed);
+    out.processed_count = processed_count_.load(std::memory_order_relaxed);
+    out.snap_replaced_count = snap_replaced_count_.load(std::memory_order_relaxed);
     out.invalid_count = invalid_count_.load(std::memory_order_relaxed);
+    out.tf_exact_count = tf_exact_count_.load(std::memory_order_relaxed);
+    out.tf_fallback_count = tf_fallback_count_.load(std::memory_order_relaxed);
     out.tf_rejected_count = tf_rejected_count_.load(std::memory_order_relaxed);
+    out.epoch_discarded_count = epoch_discarded_count_.load(std::memory_order_relaxed);
     out.bytes_received = bytes;
     out.last_parse_ms = last_parse_ms_.load(std::memory_order_relaxed);
+    out.last_tf_lookup_ms = last_tf_lookup_ms_.load(std::memory_order_relaxed);
 
     {
         std::lock_guard<std::mutex> lock(rate_mutex_);
@@ -406,6 +641,12 @@ Ros2Stats Ros2Bridge::stats() const {
         out.qos_warning = qos_warning_;
         out.last_error = last_error_;
         out.tf_status = tf_status_;
+        out.last_tf_reason = last_tf_reason_;
+        out.tf_stale = tf_stale_;
+        if (tf_stale_ && has_valid_tf_) {
+            out.tf_stale_age_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - last_valid_tf_tp_).count();
+        }
         out.last_path = last_path_;
     }
     return out;
@@ -413,12 +654,23 @@ Ros2Stats Ros2Bridge::stats() const {
 
 void Ros2Bridge::reset_stats() {
     received_count_.store(0, std::memory_order_relaxed);
-    processed_count_.store(0, std::memory_order_relaxed);
+    unique_received_count_.store(0, std::memory_order_relaxed);
+    duplicate_stamp_count_.store(0, std::memory_order_relaxed);
+    last_rx_stamp_ns_.store(-1, std::memory_order_relaxed);
+    accepted_count_.store(0, std::memory_order_relaxed);
     replaced_count_.store(0, std::memory_order_relaxed);
+    parse_started_count_.store(0, std::memory_order_relaxed);
+    parse_completed_count_.store(0, std::memory_order_relaxed);
+    processed_count_.store(0, std::memory_order_relaxed);
+    snap_replaced_count_.store(0, std::memory_order_relaxed);
     invalid_count_.store(0, std::memory_order_relaxed);
+    tf_exact_count_.store(0, std::memory_order_relaxed);
+    tf_fallback_count_.store(0, std::memory_order_relaxed);
     tf_rejected_count_.store(0, std::memory_order_relaxed);
+    epoch_discarded_count_.store(0, std::memory_order_relaxed);
     bytes_received_.store(0, std::memory_order_relaxed);
     last_parse_ms_.store(0.0, std::memory_order_relaxed);
+    last_tf_lookup_ms_.store(0.0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(rate_mutex_);
     rate_t0_ = std::chrono::steady_clock::now();
     rate_prev_msgs_ = 0;

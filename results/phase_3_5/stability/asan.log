@@ -1,0 +1,39 @@
+=== ASan + UBSan Verification Log (2026-12-31T19:16:01+09:00) ===
+--- test_pointcloud2_parser ---
+[PASS] XYZIR uses Direct Path
+[PASS] XYZIR detects intensity & ring fields
+[PASS] Direct Path avoids copying/repacking msg.data
+[PASS] Forced Generic Path succeeds
+[PASS] Direct vs Generic point count matches
+[PASS] Direct vs Generic XYZ numerical equality
+[PASS] Organized padded rows -> Generic Path
+[PASS] FLOAT64 reversed field order -> Generic Path
+[PASS] FLOAT64 decoded XYZ exact
+[PASS] Big-endian -> Generic Path
+[PASS] Big-endian values decoded correctly
+[PASS] NaN/Inf filtered in Generic Path (2 valid, 2 invalid)
+[PASS] Reject empty cloud
+[PASS] Reject missing z field
+[PASS] Reject field offset > point_step
+[PASS] Reject invalid datatype
+[PASS] Reject point_step == 0
+[PASS] Reject row_step < width * point_step
+[PASS] Reject truncated buffer
+[PASS] Reject integer overflow width * height
+
+Total parser test failures: 0
+--- test_ros2_integration (detect_leaks=0 to filter external FastDDS/rclcpp pools) ---
+[WARN] [1798712161.850997842] [test_pc2_pub]: New subscription discovered on topic '/test_points_bamboviz', requesting incompatible QoS. No messages will be sent to it. Last incompatible policy: RELIABILITY_QOS_POLICY
+[PASS] Ros2Bridge init
+[PASS] Topic discovery finds PointCloud2 topic
+[PASS] QoS incompatibility detected — INCOMPATIBLE: Publisher is BestEffort, Sub is Reliable
+[PASS] Subscribe with Auto QoS
+[PASS] Received & processed PointCloud2 snapshot
+[PASS] Snapshot used Direct Path
+[PASS] TF2 lookup succeeded — OK (Exact Stamp)
+[PASS] TF2 matrix translation exact (5.0, -2.0, 1.5)
+[PASS] Malformed PointCloud2 safely rejected — invalid=1
+[PASS] Re-subscribe after unsubscribe succeeds
+[PASS] Clean ROS2 bridge shutdown
+
+Total ROS2 integration failures: 0

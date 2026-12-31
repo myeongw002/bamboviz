@@ -1,7 +1,10 @@
 # README.md — bamboviz
 
 기존 RViz2(Qt + OGRE)와 완전히 독립적인 Clean-room 구현을 목표로 하는 **C++20 + BamboUI + WebGPU (Dawn/Vulkan)** 기반 차세대 ROS2 시각화 도구입니다.  
-현재 저장소는 **Phase 0(분석·설계) → Phase 1(렌더링 PoC) → Phase 2(PointCloud 벤치마크) → Phase 2.5(UI 스케일링·벤치마크 감사) → Phase 3(ROS2 Jazzy 실시간 PointCloud2·TF2·RViz2 최초 비교)** 단계까지 완료되었습니다.
+현재 저장소는 **Phase 0(분석·설계) → Phase 1(렌더링 PoC) → Phase 2(PointCloud 벤치마크) → Phase 2.5(UI 스케일링·벤치마크 감사) → Phase 3(ROS2 Jazzy 연동) → Phase 3.5(정확성 감사·병목 규명·공정 RViz2 비교)** 단계까지 완료되었습니다 (`CONDITIONAL GO`).
+
+> [!IMPORTANT]
+> **Phase 3 (`docs/14`) 수치 정정**: Phase 3.5에서 `ExternalDawnSurface` 60 Hz 애니메이션 정체 버그(`0.053 FPS`)를 적발·수정하고 공정 조건으로 재측정했습니다. 최신 비교 수치는 [docs/20_rviz2_fair_comparison.md](docs/20_rviz2_fair_comparison.md) 및 [docs/23_phase_3_5_summary.md](docs/23_phase_3_5_summary.md)를 참조하세요.
 
 ## 핵심 특징
 - **Clean-room 아키텍처**: RViz2 내부 소스코드를 전혀 사용하지 않으며 Qt / OGRE 의존성 제거
@@ -43,7 +46,7 @@ cmake --build build -j$(nproc)
 
 ## 실행 및 테스트
 ```bash
-# 전체 자동 테스트 (render_core, pointcloud2_parser, ros2_integration)
+# 전체 자동 테스트 (render_core, pointcloud2_parser, ros2_integration, correctness_audit)
 ctest --test-dir build --output-on-failure -V
 
 # Dawn 단독 실행 + 1M LiDAR 스냅샷 저장
@@ -66,6 +69,10 @@ python3 scripts/plot_benchmarks.py --input-dir results --output-dir results/plot
 # Phase 3 ROS2 + RViz2 블랙박스 비교 (results/phase_3/, results/rviz2_comparison/)
 bash scripts/run_phase3_and_rviz2.sh all
 python3 scripts/plot_phase25_and_3.py
+# Phase 3.5 공정 RViz2 비교 / Soak / 그래프 16종 (results/phase_3_5/)
+bash scripts/phase35_rviz2_fair.sh 3 5 20
+bash scripts/phase35_soak.sh 1800 5   # 30분 연속 Soak
+python3 scripts/plot_phase35.py
 ```
 
 ## 문서 목차
@@ -84,4 +91,13 @@ python3 scripts/plot_phase25_and_3.py
 - [docs/11_pointcloud2_pipeline.md](docs/11_pointcloud2_pipeline.md) — Phase 3-B PointCloud2 Direct/Generic 파이프라인
 - [docs/12_tf2_integration.md](docs/12_tf2_integration.md) — Phase 3-C TF2 좌표 변환 및 Fixed Frame
 - [docs/13_ros2_benchmark.md](docs/13_ros2_benchmark.md) — Phase 3-D ROS2 실시간 벤치마크 및 안정성 검증
-- [docs/14_rviz2_comparison.md](docs/14_rviz2_comparison.md) — Phase 3-E RViz2 블랙박스 최초 비교
+- [docs/14_rviz2_comparison.md](docs/14_rviz2_comparison.md) — Phase 3-E RViz2 최초 비교 (**원본 보존; CPU 수치는 Phase 3.5에서 정정**)
+- [docs/15_correctness_audit.md](docs/15_correctness_audit.md) — Phase 3.5-A TF2/Epoch/Atomic Commit 감사
+- [docs/16_message_tracking.md](docs/16_message_tracking.md) — Phase 3.5-B T1–T12 메시지 추적 및 회계
+- [docs/17_ros2_bottleneck_analysis.md](docs/17_ros2_bottleneck_analysis.md) — Phase 3.5-C `0.053 FPS` 버그 규명·Ablation·DDS/QoS
+- [docs/18_gpu_buffer_validation.md](docs/18_gpu_buffer_validation.md) — Phase 3.5-D GPU 버퍼 검증 (`SyncStagingDoubleBuffer` 확정)
+- [docs/19_kitti_sequence_validation.md](docs/19_kitti_sequence_validation.md) — Phase 3.5-E 실제 64채널 KITTI Odometry 검증
+- [docs/20_rviz2_fair_comparison.md](docs/20_rviz2_fair_comparison.md) — Phase 3.5-F 공정한 RViz2 비교 및 Phase 3 정정
+- [docs/21_memory_stability.md](docs/21_memory_stability.md) — Phase 3.5-G 180 s Soak 및 ASan/UBSan/TSan 검증
+- [docs/22_startup_analysis.md](docs/22_startup_analysis.md) — Phase 3.5-H `libX11` Startup 최적화 및 UI 상태 분석
+- [docs/23_phase_3_5_summary.md](docs/23_phase_3_5_summary.md) — Phase 3.5 종합 요약 및 `CONDITIONAL GO` 판정
