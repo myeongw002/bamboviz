@@ -1,0 +1,6 @@
+[INFO] [1798729120.861573300] [rviz2]: Stereo is NOT SUPPORTED
+[INFO] [1798729120.861695009] [rviz2]: OpenGl version: 4.6 (GLSL 4.6)
+[INFO] [1798729120.888380781] [rviz2]: Stereo is NOT SUPPORTED
+[INFO] [1798729120.957327362] [rviz]: Subscribing to: /p37_kitti_07
+
+[INFO] [1798729156.092005055] [rclcpp]: signal_handler(SIGINT/SIGTERM)

@@ -2,7 +2,20 @@
 
 All notable changes to `bamboviz` are documented here. The project is in early development (`0.x`) and APIs may change.
 
-## Unreleased (Phase 3.6 — Open-Source Preparation)
+## Unreleased (Phase 3.7 — Final Validation, Benchmark Integrity & Public Readiness)
+### Fixed
+- Fixed-rate 60 Hz pacing drift (`65.5–73.5 Hz → 59.3–59.9 Hz`) by locking `CustomSurfaceTarget::external_next_time` on a fixed grid inside `patches/bamboui/0001-external-dawn-surface.patch` and gating snapshot wake-ups to Event-driven mode.
+- Separated `gpu_committed`, `unique_encoded`, true post-`Queue::Submit` `unique_submitted` (reusing `CustomPaintSource::frame_complete()` with zero `renderer.cpp` edits), `gpu_completed` (`OnSubmittedWorkDone(AllowProcessEvents)`), and `validation_errors`.
+- Fixed `--fixed-rate` animation in Synthetic/Idle mode (`D0_Idle`) and added a CV-slept `5 ms` retry wake-up thread for busy-upload skips in Event-driven mode.
+- Removed hardcoded `KITTI_ROOT` defaults from Phase 3.7 scripts and filtered out RViz2 splash screens during window discovery.
+
+### Added
+- Atomic `--ready-file`, bounded (4096) `--latency-log`, and opt-in `--visual-beacon` flags in `bamboviz_app`.
+- Event-driven wake-up & responsiveness validation suite (`scripts/phase37_event_driven_validate.py`, **9/9 PASS**, including 30 s idle hold → `0.82 ms` wake-up).
+- Validity-gated Phase 3.7 benchmark suite (`scripts/phase37_benchmark.py`, `D0–D8` **125/125 valid**, `S1–S2` **19/20 valid** with `S1` timeout preserved in `invalid_runs.csv`), fast external `Xlib` visual freshness check (`100/100` transitions at `10 Hz`), and 4 × 30-min (`1,800 s`) soak harness (`scripts/phase37_soak.sh`).
+- Phase 3.7 English charts (`scripts/plot_phase37.py` → `results/phase_3_7/plots/`) and research reports (`docs/development/research/24–27*.md`).
+
+## 0.3.0 (Phase 3.6 — Open-Source Preparation)
 ### Added
 - Standalone ROS 2-free `examples/minimal_dawn_surface/` rotating-cube demo.
 - Reproducible `scripts/bootstrap.sh` and `scripts/build.sh` with pinned commits and idempotent patch application.

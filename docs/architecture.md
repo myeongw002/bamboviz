@@ -50,7 +50,10 @@ sequenceDiagram
     Note over UI: glfwWaitEventsTimeout wakes (atomic flag prevents lost wake-up)
     UI->>UI: SceneRenderer::commit_point_cloud() (atomic ActiveCloudState swap)
     UI->>UI: Encode pass into shared WGPUCommandEncoder (zero CPU copy)
+    UI->>UI: BamboUI m_queue.Submit() → frame_complete() post-submit callback
 ```
+
+> **Note (Phase 3.7):** `ExternalDawnSurface` separates `gpu_committed`, `unique_encoded`, true post-submit `unique_submitted` (via `CustomPaintSource::frame_complete()`), and `gpu_completed` (`OnSubmittedWorkDone(AllowProcessEvents)`). Fixed-rate mode locks onto a grid (`external_next_time`) rather than resetting per frame, and Event-driven mode uses an idle-sleeping CV thread to retry busy-upload skips after `5 ms`.
 
 ## 3. Atomic Render State (`ActiveCloudState`)
 

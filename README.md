@@ -84,19 +84,21 @@ To help BamboUI maintainers and WebGPU developers evaluate the shared-device app
 - [`examples/minimal_dawn_surface/`](examples/minimal_dawn_surface/README.md) — standalone rotating cube demo (BamboUI + Dawn only)
 - [`docs/bamboui/external-dawn-surface.md`](docs/bamboui/external-dawn-surface.md) — API, ownership contract, thread safety, and known limitations
 
-## Performance Snapshot (Controlled Local Measurements)
+## Performance Snapshot (Controlled Local Measurements, Phase 3.7)
 
-Measured on Ubuntu 24.04, NVIDIA GeForce RTX 5070 (Vulkan), ROS 2 Jazzy (`rmw_fastrtps_cpp`), Reliable QoS, `n = 3` runs (`1227×720` `bamboviz` viewport vs `1280×720` RViz2 window). RViz2 numbers are black-box measurements from the same host (`incompatible QoS = 0`).
+Measured on Ubuntu 24.04, NVIDIA GeForce RTX 5070 (Vulkan), ROS 2 Jazzy (`rmw_fastrtps_cpp`), Reliable QoS, **`n = 5` independent 30 s runs** (`5 s` warm-up after `--ready-file` / subscription discovery; `1227×720` `bamboviz` viewport vs `1280×720` RViz2 window, `incompatible QoS = 0`, `tf_rejected = 0`).
 
-| Scenario | `bamboviz` Event-Driven CPU | `bamboviz` Fixed 60 Hz CPU | `rviz2` 60 Hz CPU | `bamboviz` PSS (MiB) | `rviz2` PSS (MiB) |
+| Scenario | `bamboviz` Event-Driven CPU (Mean ± 95% CI) | `bamboviz` Fixed 60 Hz CPU (Mean ± 95% CI) | `rviz2` 60 Hz CPU (Mean ± 95% CI) | `bamboviz` Event `cb→submit` Med | `bamboviz` / `rviz2` RSS (MiB) |
 |---|---:|---:|---:|---:|---:|
-| `Static_1M_Once` | **0.97%** | 12.03% | 3.33% | 152.8 | 206.2 |
-| `Dyn_100K_10Hz` | **3.25%** | 12.00% | 6.53% | 108.0 | 124.2 |
-| `KITTI_64ch_07` (123K) | **3.42%** | 12.39% | 6.97% | 120.1 | 129.9 |
-| `Dyn_1M_10Hz` | **6.72%** | 15.44% | 43.18% | 236.6 | 309.0 |
-| `Dyn_1M_30Hz` | **15.86%** | 22.91% | 94.35% | 226.6 | 353.9 |
+| `D0_Idle` (0 pts) | **1.21 ± 0.02%** (`0.0 FPS`) | 14.63 ± 0.57% (`59.8 Hz`) | 18.27 ± 0.42% | N/A | **157.0** / 166.8 |
+| `D1_Static_1M` (`--once`) | **1.32 ± 0.05%** (`0.0 FPS`) | 15.38 ± 0.67% (`59.9 Hz`) | 20.08 ± 0.84% | 35.78 ms | **250.2** / 294.1 |
+| `D2_Dyn_100K_10Hz` | **4.85 ± 0.21%** (`10.0 Hz`) | 16.14 ± 0.38% (`59.9 Hz`) | 23.97 ± 0.91% | **1.85 ms** | **176.1** / 208.6 |
+| `D3_Dyn_500K_10Hz` | **6.98 ± 0.25%** (`9.7 Hz`) | 17.81 ± 0.68% (`59.7 Hz`) | 41.86 ± 0.60% | **2.93 ms** | **235.8** / 306.8 |
+| `D4_Dyn_1M_10Hz` | **9.66 ± 0.20%** (`9.8 Hz`) | 21.30 ± 1.62% (`59.3 Hz`) | 66.63 ± 0.93% | **5.04 ms** | **308.9** / 404.1 |
+| `D5_Dyn_1M_30Hz` | **21.80 ± 0.11%** (`29.9 Hz`) | 29.71 ± 1.17% (`59.3 Hz`) | 100.69 ± 9.00% | **2.75 ms** | **336.6** / 453.6 |
+| `D6_KITTI_07` (64ch) | **4.79 ± 0.43%** (`9.6 Hz`) | 15.87 ± 0.53% (`59.9 Hz`) | 24.22 ± 0.52% | **1.82 ms** | **189.4** / 214.7 |
 
-**Caveats:** Results come from a single NVIDIA X11 system; RViz2's internal rendering FPS, message latency, and OpenGL per-process VRAM are not measurable black-box; `bamboviz` currently implements a smaller display feature set than RViz2. Full methodology, unfavorable historical results, earlier measurement corrections, and reproduction scripts are in [`docs/performance.md`](docs/performance.md).
+**Interpretation & caveats:** Controlled rendering comparison is **Fixed 60 Hz vs RViz2 60 Hz** (`1.25×–3.39×` lower CPU, `−95 to −120 MiB` RSS at 1M pts). Event-driven CPU savings (`4.6×–15.2×`) additionally reflect skipping redundant repaints when data is unchanged. External Xlib visual freshness (`>41 Hz` capture, separate run) verified **`100/100` transitions (`10.0 Hz`)** on all three targets at 100K@10 Hz. Results come from one NVIDIA X11 system; RViz2 internal FPS, latency, and per-process OpenGL VRAM are not measurable black-box; `bamboviz` ships a smaller feature set than RViz2. Full methodology, stress tests (`S1–S2`), camera motion (`D7–D8`), invalid-run logs, and reproduction scripts are in [`docs/performance.md`](docs/performance.md).
 
 ## Supported Platforms
 

@@ -1,10 +1,27 @@
 # PROJECT_STATUS.md
 
 ## Current Phase
-- **Phase 0, 1, 2, 2.5, 3, 3.5, 3.6 (Open-Source Preparation) completed**
+- **Phase 0, 1, 2, 2.5, 3, 3.5, 3.6, 3.7 (Final Validation, Benchmark Integrity & Public Readiness) completed**
 - **Repository:** `https://github.com/myeongw002/bamboviz` (Branch: `main`)
-- **Readiness Verdict:** See latest Phase 3.6 report — public documentation, reproducible bootstrap, modular BamboUI patches, standalone example, mouse/keyboard input, event-driven rendering, and message accounting are all verified.
+- **Readiness Verdicts (see [`research/27-public-readiness.md`](research/27-public-readiness.md)):**
+  - **BamboUI developer feedback:** **READY WITH NOTES** (ROS 2-free `examples/minimal_dawn_surface/`, 4 clean patches, verified `frame_complete()` + fixed-grid pacing fix)
+  - **General public OSS release:** **READY AFTER OWNER ACTIONS** (finalize `LICENSE.PROPOSED` → `LICENSE`, enable `.github/workflows/ci.yml` with `workflow`-scoped token, verify binary redistribution notices/KITTI screenshot terms)
 - **License Status:** `LICENSE.PROPOSED` (Apache-2.0) staged pending owner confirmation.
+
+## Key Phase 3.7 Validation Results (RTX 5070 / Vulkan / ROS 2 Jazzy)
+- [x] **Fixed-Rate 60 Hz Pacing & Counter Separation**: Locked `CustomSurfaceTarget::external_next_time` (`65.5–73.5 → 59.3–59.9 Hz`), reused `CustomPaintSource::frame_complete()` as post-`Queue::Submit` hook, separated `gpu_committed`, `unique_encoded`, `unique_submitted`, `gpu_completed`, `validation_errors` ([`research/24-benchmark-integrity.md`](research/24-benchmark-integrity.md))
+- [x] **Event-Driven Wake-Up & Responsiveness (`9/9 PASS`)**: 30 s idle hold (`df=0`, `1.3%` CPU) → first message wake-up `0.82 ms` (`cb→submit 6.55 ms`); `fixed_rate_60hz_pacing = 59.34 Hz`
+- [x] **Validity-Gated Benchmarks (`n = 5 × 30 s`, `5 s` warm-up after `--ready-file`)**:
+  - `D0–D8`: **125/125 valid** (`0 INVALID`, `0 tf_rejected`, `0 busy_skips`, `0 validation_errors`); `S1–S2`: **19/20 valid** (`S1 bamboviz_event r1` `TIMEOUT` preserved in `invalid_runs.csv`)
+  - **Controlled 60 Hz (`Fixed` vs `RViz2`)**: `D0` `14.63%` vs `18.27%`, `D1` `15.38%` vs `20.08%`, `D4_1M@10Hz` `21.30%` vs `66.63%` (`3.13×↓`, `−95.1 MiB` RSS), `D5_1M@30Hz` `29.71%` vs `100.69%` (`3.39×↓`, `−120.2 MiB` RSS), `D6_KITTI_07` `15.87%` vs `24.22%`
+  - **Practical (`Event-driven` vs `RViz2`)**: `D0` `1.21%`, `D1` `1.32%`, `D2` `4.85%` (`1.85 ms`), `D3` `6.98%` (`2.93 ms`), `D4` `9.66%` (`5.04 ms`), `D5` `21.80%` (`2.75 ms`), `D6` `4.79%` (`1.82 ms`)
+  - **External Xlib Visual Freshness (`>41 Hz` capture)**: `100/100` transitions (`10.0 Hz`) on all 3 targets ([`research/25-final-performance-validation.md`](research/25-final-performance-validation.md))
+- [x] **Mandatory 4 × 30-min (`1,800 s`) Soak (`7,231.77 s` total, `4/4 PASS`)**:
+  - `idle`: `1,809.22 s`, RSS `155.7 → 155.7` (`+0.0000 MiB/min`), CPU `0.85%`, `err=0`
+  - `static_1m`: `1,807.86 s`, RSS `232.8 → 232.8` (`+0.0000 MiB/min`), CPU `0.78%`, `err=0`
+  - `dynamic_1m_10hz`: `1,807.61 s`, RSS `298.9 → 301.3` (`+0.0797 MiB/min`), CPU `6.56%`, `rx_d=17,911`, `sub_d=17,892`, `err=0`
+  - `kitti_seq07`: `1,807.08 s`, RSS `182.4 → 186.7` (`+0.1428 MiB/min`), CPU `3.20%`, `rx_d=17,245`, `sub_d=17,238`, `err=0` ([`research/26-long-term-stability.md`](research/26-long-term-stability.md))
+- [x] **12 English Charts**: `results/phase_3_7/plots/01_*.png`–`12_*.png`
 
 ## Key Phase 3.6 Additions & Fixes
 - [x] **Repository Audit**: [`repository-audit.md`](repository-audit.md)

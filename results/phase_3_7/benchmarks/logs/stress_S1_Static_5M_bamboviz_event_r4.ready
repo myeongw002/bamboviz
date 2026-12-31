@@ -1,0 +1,12 @@
+status=READY
+mode=Event-driven
+data_source=ROS2
+elapsed_ms=1647.24
+points=5000000
+viewport=1227x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=/p37_stress_5m
+fixed_frame=map
+epoch=3
+seq=1

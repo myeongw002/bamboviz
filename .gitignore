@@ -6,3 +6,5 @@ results/*.ppm
 *.so
 .vscode/
 .cache/
+__pycache__/
+*.pyc

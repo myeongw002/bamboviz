@@ -1,0 +1,6 @@
+[INFO] [1798728186.177731830] [rviz2]: Stereo is NOT SUPPORTED
+[INFO] [1798728186.177882223] [rviz2]: OpenGl version: 4.6 (GLSL 4.6)
+[INFO] [1798728186.248033039] [rviz2]: Stereo is NOT SUPPORTED
+[INFO] [1798728186.280497588] [rviz]: Subscribing to: /p37_dyn_1m_10
+
+[INFO] [1798728221.405742086] [rclcpp]: signal_handler(SIGINT/SIGTERM)

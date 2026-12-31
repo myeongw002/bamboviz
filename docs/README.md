@@ -32,5 +32,5 @@ These records preserve the project's engineering history, audits, earlier bugs, 
 - [Repository Audit](development/repository-audit.md) — pre-open-source audit findings
 - [License Audit](development/license-audit.md) — third-party audit and Apache-2.0 proposal
 - [Architecture Decisions](development/decisions/README.md) — ADR index
-- [Research Logs (`01`–`23`)](development/research/) — chronological phase reports (Korean)
+- [Research Logs (`01`–`27`)](development/research/) — chronological phase reports (Korean)
 - [BamboUI Outreach Drafts](development/outreach/project-introduction.md) — unpublished drafts

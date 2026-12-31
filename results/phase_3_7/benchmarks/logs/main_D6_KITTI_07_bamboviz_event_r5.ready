@@ -1,0 +1,12 @@
+status=READY
+mode=Event-driven
+data_source=ROS2
+elapsed_ms=493.342
+points=126797
+viewport=1227x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=/p37_kitti_07
+fixed_frame=map
+epoch=3
+seq=1

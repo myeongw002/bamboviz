@@ -1,0 +1,12 @@
+status=READY
+mode=Fixed-rate
+data_source=ROS2
+elapsed_ms=2323.05
+points=500000
+viewport=1227x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=/p37_dyn_500k
+fixed_frame=map
+epoch=3
+seq=11

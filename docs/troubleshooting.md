@@ -43,8 +43,10 @@ Or adjust UI scale live with `Ctrl +`, `Ctrl -`, `Ctrl 0`.
 1. Check the sidebar for **`INCOMPATIBLE: Publisher is BestEffort, Sub is Reliable`**. Switch `--qos auto` or `--qos best_effort`.
 2. Check **TF Status**. Under default `ExactTimestamp`, messages without a valid transform to `--fixed-frame` are rejected (no arbitrary identity fallback). Verify your TF tree or switch to `--fixed-frame <sensor_frame>` / `--tf-policy fallback`.
 
-### Packet drops on large `PointCloud2` (`1M+` points) with `BestEffort`
-FastDDS defaults to `537 KB` SHM segments on Ubuntu 24.04, causing 16 MB clouds to fall back to UDPv4 fragmentation. Pass `--qos reliable` for lossless local delivery, or configure a larger FastDDS SHM XML profile in your shell environment.
+### Packet drops or timeouts on large `PointCloud2` (`1M–5M` points)
+- FastDDS defaults to `537 KB` SHM segments on Ubuntu 24.04, causing 16 MB–80 MB clouds to fall back to UDPv4 fragmentation. Pass `--qos reliable` for lossless local delivery, or configure a larger FastDDS SHM XML profile in your shell environment.
+- With `--once` (`TransientLocal`) publishers, always subscribe with `--qos transient` (not `--qos reliable`, which is `Volatile` and can miss the single latched message during DDS matching).
+- Single **80 MB (`5M`-point) latched** messages over default FastDDS UDP can occasionally experience delivery timeouts (>20 s) or micro-bursts. `bamboviz` absorbs bursts via its Latest-Frame slot (`snap_replaced`) without crashing or leaking memory.
 
 ### `bamboviz_kitti_publisher`: `Missing dataset path`
 Set `KITTI_ROOT` or pass `--kitti-root /path/to/kitti`.

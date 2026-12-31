@@ -82,19 +82,21 @@ BamboUI 개발자 및 WebGPU 개발자가 ROS 2 없이 공유 디바이스 구�
 - [`examples/minimal_dawn_surface/`](examples/minimal_dawn_surface/README.md) — ROS 2 없는 독립 회전 큐브 예제
 - [`docs/bamboui/external-dawn-surface.md`](docs/bamboui/external-dawn-surface.md) — API, 자원 소유권, 스레드 안전성 및 알려진 제약
 
-## 성능 요약 (통제된 로컬 측정)
+## 성능 요약 (통제된 로컬 측정, Phase 3.7)
 
-측정 환경: Ubuntu 24.04, NVIDIA GeForce RTX 5070 (Vulkan), ROS 2 Jazzy (`rmw_fastrtps_cpp`), Reliable QoS, `n = 3` 반복 (`bamboviz` 뷰포트 `1227×720` vs `rviz2` 창 `1280×720`, `incompatible QoS = 0`).
+측정 환경: Ubuntu 24.04, NVIDIA GeForce RTX 5070 (Vulkan), ROS 2 Jazzy (`rmw_fastrtps_cpp`), Reliable QoS, **`n = 5` 독립 30초 반복** (`--ready-file` / 구독 discovery 확인 후 `5초` warm-up; `bamboviz` 뷰포트 `1227×720` vs `rviz2` 창 `1280×720`, `incompatible QoS = 0`, `tf_rejected = 0`).
 
-| 시나리오 | `bamboviz` Event-Driven CPU | `bamboviz` Fixed 60 Hz CPU | `rviz2` 60 Hz CPU | `bamboviz` PSS (MiB) | `rviz2` PSS (MiB) |
+| 시나리오 | `bamboviz` Event-Driven CPU (Mean ± 95% CI) | `bamboviz` Fixed 60 Hz CPU (Mean ± 95% CI) | `rviz2` 60 Hz CPU (Mean ± 95% CI) | `bamboviz` Event `cb→submit` 중앙값 | `bamboviz` / `rviz2` RSS (MiB) |
 |---|---:|---:|---:|---:|---:|
-| `Static_1M_Once` | **0.97%** | 12.03% | 3.33% | 152.8 | 206.2 |
-| `Dyn_100K_10Hz` | **3.25%** | 12.00% | 6.53% | 108.0 | 124.2 |
-| `KITTI_64ch_07` (123K) | **3.42%** | 12.39% | 6.97% | 120.1 | 129.9 |
-| `Dyn_1M_10Hz` | **6.72%** | 15.44% | 43.18% | 236.6 | 309.0 |
-| `Dyn_1M_30Hz` | **15.86%** | 22.91% | 94.35% | 226.6 | 353.9 |
+| `D0_Idle` (0 pts) | **1.21 ± 0.02%** (`0.0 FPS`) | 14.63 ± 0.57% (`59.8 Hz`) | 18.27 ± 0.42% | N/A | **157.0** / 166.8 |
+| `D1_Static_1M` (`--once`) | **1.32 ± 0.05%** (`0.0 FPS`) | 15.38 ± 0.67% (`59.9 Hz`) | 20.08 ± 0.84% | 35.78 ms | **250.2** / 294.1 |
+| `D2_Dyn_100K_10Hz` | **4.85 ± 0.21%** (`10.0 Hz`) | 16.14 ± 0.38% (`59.9 Hz`) | 23.97 ± 0.91% | **1.85 ms** | **176.1** / 208.6 |
+| `D3_Dyn_500K_10Hz` | **6.98 ± 0.25%** (`9.7 Hz`) | 17.81 ± 0.68% (`59.7 Hz`) | 41.86 ± 0.60% | **2.93 ms** | **235.8** / 306.8 |
+| `D4_Dyn_1M_10Hz` | **9.66 ± 0.20%** (`9.8 Hz`) | 21.30 ± 1.62% (`59.3 Hz`) | 66.63 ± 0.93% | **5.04 ms** | **308.9** / 404.1 |
+| `D5_Dyn_1M_30Hz` | **21.80 ± 0.11%** (`29.9 Hz`) | 29.71 ± 1.17% (`59.3 Hz`) | 100.69 ± 9.00% | **2.75 ms** | **336.6** / 453.6 |
+| `D6_KITTI_07` (64ch) | **4.79 ± 0.43%** (`9.6 Hz`) | 15.87 ± 0.53% (`59.9 Hz`) | 24.22 ± 0.52% | **1.82 ms** | **189.4** / 214.7 |
 
-**한계 고지:** 단일 NVIDIA X11 환경의 측정치이며, RViz2의 내부 렌더링 FPS·메시지 지연·OpenGL 프로세스별 VRAM은 블랙박스 한계로 측정할 수 없습니다. 전체 조건, 과거 오류 정정 이력 및 재현 방법은 [`docs/performance.md`](docs/performance.md)에 정리되어 있습니다.
+**해석 및 한계:** 순수 렌더링 비교는 **Fixed 60 Hz vs RViz2 60 Hz** (`1.25×–3.39×` 낮은 CPU, 1M pts 기준 RSS `−95~−120 MiB`)이며, Event-driven 절감(`4.6×–15.2×`)은 변경 없는 프레임의 반복 렌더링을 생략하는 애플리케이션 수준 최적화가 합산된 수치입니다. 별도 실행한 외부 Xlib 시각 최신성 검증(`>41 Hz` 캡처)에서는 100K@10 Hz 기준 세 대상 모두 **`100/100` 전환(`10.0 Hz`)**을 확인했습니다. 단일 NVIDIA X11 환경의 측정치이며, RViz2의 내부 렌더링 FPS·메시지 지연·OpenGL 프로세스별 VRAM은 블랙박스 한계로 측정할 수 없습니다. 상세 조건, 스트레스(`S1–S2`), 카메라 모션(`D7–D8`), 실패 이력 및 재현 스크립트는 [`docs/performance.md`](docs/performance.md)를 참고하세요.
 
 ## 지원 플랫폼
 

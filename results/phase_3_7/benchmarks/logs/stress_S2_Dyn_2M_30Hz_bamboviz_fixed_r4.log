@@ -1,0 +1,3 @@
+[bamboviz_app] First frame: 271.32 ms | Adapter: NVIDIA GeForce RTX 5070 (Vulkan) | Viewport: 1227x720 | UI Scale: 1.50 | Mode: Fixed-rate | RenderHz: 60 | Buf: SyncStagingDoubleBuffer | Depth: ON | Points: 0
+[bamboo INFO ] Startup: 292.3 ms (total 311.7) · glfw 13.0 · text 0.3 · components 0.1 · build 0.0 · layout 0.3 · gpu 220.4 (device 116.9 ∥ surface 104.9 · pipelines 13.8) · draw 27.6
+[bamboviz_app] First valid cloud: 2339.52 ms | Points: 2000000

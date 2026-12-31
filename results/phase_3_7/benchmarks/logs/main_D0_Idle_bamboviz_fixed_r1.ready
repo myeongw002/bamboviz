@@ -1,0 +1,12 @@
+status=READY
+mode=Fixed-rate
+data_source=Synthetic
+elapsed_ms=194.917
+points=0
+viewport=1227x720
+adapter=NVIDIA GeForce RTX 5070
+backend=Vulkan
+topic=
+fixed_frame=map
+epoch=0
+seq=0
